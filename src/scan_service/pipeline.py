@@ -21,6 +21,9 @@ LOG = logging.getLogger('scan_service.pipeline')
 sys.path.insert(0, str(ROOT / 'docs/requirements/contracts'))
 DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 PDF_MIME = 'application/pdf'
+MD_MIME = 'text/markdown; charset=utf-8'
+PNG_MIME = 'image/png'
+JPG_MIME = 'image/jpeg'
 WEIGHTS = (('geometry', 5), ('quality', 2), ('enhance', 43), ('lines', 8), ('recognize', 40), ('ir', 2))
 DECODE_MESSAGE = 'Không đọc được ảnh trang {n}: tệp hỏng hoặc không phải JPEG/PNG. Hãy chụp lại rồi thử lại.'
 PAGE_MESSAGE = 'Trang {n} xử lý lỗi. Ảnh gốc vẫn được giữ; hãy bấm "Thử lại".'
@@ -30,13 +33,38 @@ def low_confidence_lines(ir: dict) -> list:
     """Lines flagged in the IR, for the app's review list (FR-009). Returned to the owner only; never logged."""
     out = []
     for page in ir['pages']:
-        flagged = {w.split(':', 1)[1] for w in page['warnings'] if w.startswith('low_confidence:')}
-        for element in page['elements']:
+        flagged = {w.split(':', 1)[1] for w in (page.get('warnings') or []) if w.startswith('low_confidence:')}
+        for element in (page.get('elements') or []):
             cells = (element.get('table') or {}).get('cells', [])
             for line in element.get('lines', []) + [l for cell in cells for l in cell.get('lines', [])]:
                 if line['line_id'] in flagged:
                     out.append({'page_index': page['page_index'], 'line_id': line['line_id'], 'text': line['text_raw'],
                                 'confidence': line['confidence']})
+    return out
+
+
+def recognized_lines(ir: dict) -> list:
+    """All recognized lines in reading order with bbox, confidence and page dimensions. Never logged."""
+    out = []
+    for page in sorted(ir.get('pages', []), key=lambda p: p.get('page_index', 0)):
+        pw, ph = page.get('width_px'), page.get('height_px')
+        for element in page.get('elements') or []:
+            if element.get('kind') == 'table' and element.get('table'):
+                cells = sorted(element['table'].get('cells') or [], key=lambda c: (c.get('row', 0), c.get('col', 0)))
+                lines = [l for cell in cells for l in (cell.get('lines') or [])]
+            else:
+                lines = element.get('lines') or []
+            for line in lines:
+                text = line.get('text_corrected') or line.get('text_raw', '')
+                out.append({
+                    'page_index': page['page_index'],
+                    'line_id': line['line_id'],
+                    'text': text,
+                    'confidence': line.get('confidence'),
+                    'bbox': line.get('bbox'),
+                    'page_width': pw,
+                    'page_height': ph,
+                })
     return out
 
 
@@ -157,6 +185,7 @@ class Processor:
 
     # ----------------------------------------------------------------- process
     def process(self, job, ctx):
+        process_started = time.perf_counter()
         doc = self.store.get_document(job['document_id'])
         pages = self.store.list_pages(doc['id'])
         wanted = set(job['spec'].get('page_ids') or [])
@@ -203,6 +232,7 @@ class Processor:
         for page in pages:
             if page['id'] not in failed_ids:
                 self._stage(job['id'], page['id'], 'ir', started, {'ir_sha': revision['ir_sha']})
+        spec['elapsed_seconds'] = round(time.perf_counter() - process_started, 2)
         return {'status': 'PARTIAL' if failed_ids else 'SUCCEEDED', 'revision_id': revision['id'],
                 'warnings': user_warnings, 'spec': spec}
 
@@ -594,24 +624,70 @@ class Processor:
         return None if run is None else (lambda: run(selected))
 
     # ------------------------------------------------------------------ export
+    def _elapsed_seconds(self, revision: dict) -> float | None:
+        proc_job = self.store.get_job(revision['job_id'])
+        if proc_job and isinstance(proc_job.get('spec'), dict):
+            val = proc_job['spec'].get('elapsed_seconds')
+            if val is not None:
+                return float(val)
+        return None
+
     def export(self, job, ctx):
         spec = job['spec']
-        if spec['format'] == 'pdf':
+        fmt = spec['format']
+        if fmt == 'pdf':
             return self.export_image_pdf(job, spec)
-        from .export.docx_writer import write_docx
+        if fmt in ('png', 'jpg'):
+            return self.export_image(job, spec)
         revision = self.store.get_revision(spec['revision_id'])
         started = time.perf_counter()
-        data = write_docx(revision['ir'], self.profile.get('low_confidence_threshold'),
-                          images=self.store.read_artifact)
-        art = self.store.put_artifact(job['document_id'], 'export', data, DOCX_MIME, None, None)
+        if fmt == 'md':
+            from .export.markdown_writer import write_markdown
+            data = write_markdown(revision['ir'])
+            mime, writer = MD_MIME, 'markdown_writer.v1'
+        else:
+            from .export.docx_writer import write_docx
+            data = write_docx(revision['ir'], self.profile.get('low_confidence_threshold'),
+                              images=self.store.read_artifact)
+            mime, writer = DOCX_MIME, 'docx_writer.reflow.v1'
+        art = self.store.put_artifact(job['document_id'], 'export', data, mime, None, None)
         failed = [p['page_index'] + 1 for p in revision['ir']['pages'] if p['status'] == 'failed']
         warnings = [f'Trang lỗi không có nội dung: {", ".join(map(str, failed))}'] if failed else []
         low = low_confidence_lines(revision['ir'])
-        export = self.store.create_export(job['document_id'], revision['id'], job['id'], art['id'], spec['format'],
+        lines = recognized_lines(revision['ir'])
+        export = self.store.create_export(job['document_id'], revision['id'], job['id'], art['id'], fmt,
                                           spec['mode'], spec.get('pdf_kind'),
-                                          {'warnings': warnings, 'writer': 'docx_writer.reflow.v1',
+                                          {'warnings': warnings, 'writer': writer,
                                            'low_confidence_lines': low,
+                                           'recognized_lines': lines,
+                                           'elapsed_seconds': self._elapsed_seconds(revision),
                                            'ir_sha': revision['ir_sha'],
+                                           'ms': round((time.perf_counter() - started) * 1000, 1)})
+        return {'status': 'SUCCEEDED', 'output_id': export['id'], 'revision_id': revision['id'], 'warnings': warnings}
+
+    def export_image(self, job, spec):
+        """Enhanced PNG/JPG export using NAFNet M4 scan enhancement."""
+        from .export.image_export import write_image_export
+        from .adapters import enhance as enhance_adapter
+        fmt = spec['format']
+        revision = self.store.get_revision(spec['revision_id'])
+        started = time.perf_counter()
+        run, mode = self.scan_enhancer()
+        data, info = write_image_export(revision['ir'], self.store.read_artifact, fmt, run)
+        mime = PNG_MIME if fmt == 'png' else JPG_MIME
+        art = self.store.put_artifact(job['document_id'], 'export', data, mime, None, None)
+        failed = [p['page_index'] + 1 for p in revision['ir']['pages'] if p['status'] == 'failed']
+        warnings = [f'Trang lỗi in từ ảnh gốc: {", ".join(map(str, failed))}'] if failed else []
+        profile_id = enhance_adapter.profile_for(mode)
+        export = self.store.create_export(job['document_id'], revision['id'], job['id'], art['id'], fmt,
+                                          spec['mode'], spec.get('pdf_kind'),
+                                          {'warnings': warnings, 'writer': f'image_export.{fmt}.v1',
+                                           'scan_enhance': mode,
+                                           'model_sha': self.locked[profile_id]['sha256'] if profile_id else None,
+                                           'low_confidence_lines': low_confidence_lines(revision['ir']),
+                                           'recognized_lines': recognized_lines(revision['ir']),
+                                           'elapsed_seconds': self._elapsed_seconds(revision),
+                                           **info, 'ir_sha': revision['ir_sha'],
                                            'ms': round((time.perf_counter() - started) * 1000, 1)})
         return {'status': 'SUCCEEDED', 'output_id': export['id'], 'revision_id': revision['id'], 'warnings': warnings}
 
@@ -631,6 +707,9 @@ class Processor:
                                           spec['mode'], spec.get('pdf_kind'),
                                           {'warnings': warnings, 'writer': 'image_pdf.v1', 'scan_enhance': mode,
                                            'model_sha': self.locked[profile_id]['sha256'] if profile_id else None,
+                                           'low_confidence_lines': low_confidence_lines(revision['ir']),
+                                           'recognized_lines': recognized_lines(revision['ir']),
+                                           'elapsed_seconds': self._elapsed_seconds(revision),
                                            **info, 'ir_sha': revision['ir_sha'],
                                            'ms': round((time.perf_counter() - started) * 1000, 1)})
         return {'status': 'SUCCEEDED', 'output_id': export['id'], 'revision_id': revision['id'], 'warnings': warnings}

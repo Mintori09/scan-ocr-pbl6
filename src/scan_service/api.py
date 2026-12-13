@@ -153,12 +153,18 @@ def sniff_image(data: bytes, settings: Settings):
 
 
 def export_problem(fmt: str, mode: str, pdf_kind: str | None) -> str | None:
-    """None when the export can be made: editable DOCX, or the scan feature's image PDF (T098). -> message."""
-    if fmt == 'docx':
+    """None when the export can be made: docx, md, png, jpg, or image pdf (T098). -> message."""
+    if fmt in ('docx', 'md'):
         if pdf_kind is not None:
             return 'pdf_kind chỉ dùng cho format pdf.'
         if mode != 'editable':
             return 'Chỉ hỗ trợ mode editable (quyết định FR-015 A).'
+        return None
+    if fmt in ('png', 'jpg'):
+        if pdf_kind is not None:
+            return 'pdf_kind chỉ dùng cho format pdf.'
+        if mode not in ('editable', 'high_fidelity'):
+            return f'mode không hỗ trợ: {mode}'
         return None
     if fmt == 'pdf':
         if pdf_kind == 'image':

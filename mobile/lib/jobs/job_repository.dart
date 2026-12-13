@@ -39,12 +39,14 @@ enum JobStage { uploading, checkingQuality, qualityReview, processing, exporting
 
 class JobViewState {
   const JobViewState(this.stage, {this.progress = 0, this.message, this.filePath, this.lowConfidence = const [],
-      this.warnings = const [], this.qualityIssues = const []});
+      this.recognizedLines = const [], this.elapsedSeconds, this.warnings = const [], this.qualityIssues = const []});
   final JobStage stage;
   final int progress;
   final String? message;
   final String? filePath;
   final List<LowConfidenceLine> lowConfidence;
+  final List<RecognizedLine> recognizedLines;
+  final double? elapsedSeconds;
   final List<String> warnings;
   final List<PageQualityIssue> qualityIssues;
 }
@@ -172,6 +174,7 @@ class JobRepository {
   }
 
   Stream<JobViewState> _follow(JobInfo job) async* {
+    final sw = Stopwatch()..start();
     yield JobViewState(JobStage.processing, progress: job.progress);
     while (!job.finished) {
       await Future<void>.delayed(pollInterval);
@@ -189,7 +192,7 @@ class JobRepository {
     }
     _revisionId = job.revisionId;
     _partial = job.status == 'PARTIAL';
-    yield const JobViewState(JobStage.exporting);
+    yield const JobViewState(JobStage.exporting, progress: 95);
     var export = await api.createDocxExport(_documentId!, job.revisionId!,
         idempotencyKey: newIdempotencyKey(), allowPartial: job.status == 'PARTIAL');
     export = await _waitFor(export, JobStage.exporting, null);
@@ -200,23 +203,35 @@ class JobRepository {
     final info = await api.getExport(export.outputId!);
     final bytes = await api.download(info.id);
     final path = await save('scan-${info.id.substring(0, 8)}.docx', bytes);
+    sw.stop();
+    final elapsed = info.elapsedSeconds ?? (sw.elapsedMilliseconds / 1000.0);
     yield JobViewState(JobStage.done, progress: 100, filePath: path, lowConfidence: info.lowConfidence,
+        recognizedLines: info.recognizedLines, elapsedSeconds: elapsed,
         warnings: [...job.warnings, ...info.warnings]);
   }
 
-  /// T098 scan feature: the image PDF of the processed document, saved next to the Word file. -> saved path.
-  Future<String> scanPdf() async {
+  /// Export and save the processed document in `format`: docx, md, png, jpg, or pdf (scan image). -> saved path.
+  Future<String> exportAs(String format) async {
     if (_documentId == null || _revisionId == null) throw StateError('Chưa xử lý xong tài liệu.');
-    var export = await api.createScanPdfExport(_documentId!, _revisionId!,
-        idempotencyKey: newIdempotencyKey(), allowPartial: _partial);
+    final isPdf = format == 'pdf';
+    final isImg = format == 'png' || format == 'jpg';
+    var export = await api.createExport(_documentId!, _revisionId!,
+        format: format,
+        mode: isImg ? 'high_fidelity' : 'editable',
+        pdfKind: isPdf ? 'image' : null,
+        idempotencyKey: newIdempotencyKey(),
+        allowPartial: _partial);
     while (!export.finished) {
       await Future<void>.delayed(pollInterval);
       export = await api.getJob(export.id);
     }
     if (export.status != 'SUCCEEDED' || export.outputId == null) {
-      throw StateError('Không tạo được bản scan. Hãy thử lại.');
+      throw StateError('Không tạo được file $format. Hãy thử lại.');
     }
     final bytes = await api.download(export.outputId!);
-    return save('scan-${export.outputId!.substring(0, 8)}.pdf', bytes);
+    return save('scan-${export.outputId!.substring(0, 8)}.$format', bytes);
   }
+
+  /// T098 scan feature: the image PDF of the processed document, saved next to the Word file. -> saved path.
+  Future<String> scanPdf() => exportAs('pdf');
 }

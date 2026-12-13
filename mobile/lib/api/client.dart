@@ -65,19 +65,45 @@ class LowConfidenceLine {
   final double? confidence;
 }
 
+class RecognizedLine {
+  RecognizedLine.fromJson(Map<String, dynamic> j)
+      : pageIndex = j['page_index'] as int? ?? 0,
+        lineId = j['line_id'] as String? ?? '',
+        text = j['text'] as String? ?? '',
+        confidence = (j['confidence'] as num?)?.toDouble(),
+        bbox = [for (final v in (j['bbox'] as List? ?? const [])) (v as num).toDouble()],
+        pageWidth = (j['page_width'] as num?)?.toDouble(),
+        pageHeight = (j['page_height'] as num?)?.toDouble();
+
+  final int pageIndex;
+  final String lineId;
+  final String text;
+  final double? confidence;
+  final List<double> bbox;
+  final double? pageWidth;
+  final double? pageHeight;
+}
+
 class ExportInfo {
   ExportInfo.fromJson(Map<String, dynamic> j)
       : id = j['id'] as String,
         format = j['format'] as String,
         sha256 = j['sha256'] as String,
         warnings = List<String>.from(j['warnings'] as List),
+        elapsedSeconds = ((j['diagnostics'] as Map?)?['elapsed_seconds'] as num?)?.toDouble(),
         lowConfidence = [
           for (final line in ((j['diagnostics'] as Map?)?['low_confidence_lines'] as List? ?? const []))
             LowConfidenceLine.fromJson(Map<String, dynamic>.from(line as Map))
+        ],
+        recognizedLines = [
+          for (final line in ((j['diagnostics'] as Map?)?['recognized_lines'] as List? ?? const []))
+            RecognizedLine.fromJson(Map<String, dynamic>.from(line as Map))
         ];
   final String id, format, sha256;
   final List<String> warnings;
+  final double? elapsedSeconds;
   final List<LowConfidenceLine> lowConfidence;
+  final List<RecognizedLine> recognizedLines;
 }
 
 /// Server quality report (operation 6, openapi `Quality`).
@@ -191,18 +217,21 @@ class ScanApi {
   Future<JobInfo> retryJob(String jobId, {required String idempotencyKey}) async => JobInfo.fromJson(
       await _json('POST', '/jobs/$jobId/retry', 202, body: {'failed_pages_only': true}, idempotencyKey: idempotencyKey));
 
-  Future<JobInfo> createDocxExport(String documentId, String revisionId, {required String idempotencyKey,
+  Future<JobInfo> createExport(String documentId, String revisionId,
+      {required String format, String mode = 'editable', String? pdfKind, required String idempotencyKey,
       bool allowPartial = false}) async => JobInfo.fromJson(await _json('POST', '/documents/$documentId/exports', 202,
-      body: {'revision_id': revisionId, 'format': 'docx', 'mode': 'editable', 'pdf_kind': null,
+      body: {'revision_id': revisionId, 'format': format, 'mode': mode, 'pdf_kind': pdfKind,
         'allow_partial': allowPartial, 'include_unreviewed': true},
       idempotencyKey: idempotencyKey));
 
+  Future<JobInfo> createDocxExport(String documentId, String revisionId, {required String idempotencyKey,
+      bool allowPartial = false}) => createExport(documentId, revisionId, format: 'docx', mode: 'editable',
+      pdfKind: null, idempotencyKey: idempotencyKey, allowPartial: allowPartial);
+
   /// T098 scan feature: image PDF of the flattened pages after the server's scan enhancement (not searchable).
   Future<JobInfo> createScanPdfExport(String documentId, String revisionId, {required String idempotencyKey,
-      bool allowPartial = false}) async => JobInfo.fromJson(await _json('POST', '/documents/$documentId/exports', 202,
-      body: {'revision_id': revisionId, 'format': 'pdf', 'mode': 'editable', 'pdf_kind': 'image',
-        'allow_partial': allowPartial, 'include_unreviewed': true},
-      idempotencyKey: idempotencyKey));
+      bool allowPartial = false}) => createExport(documentId, revisionId, format: 'pdf', mode: 'editable',
+      pdfKind: 'image', idempotencyKey: idempotencyKey, allowPartial: allowPartial);
 
   Future<ExportInfo> getExport(String exportId) async =>
       ExportInfo.fromJson(await _json('GET', '/exports/$exportId', 200));

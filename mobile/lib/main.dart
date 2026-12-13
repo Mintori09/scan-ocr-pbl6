@@ -9,6 +9,7 @@ import 'api/client.dart';
 import 'capture/capture_screen.dart';
 import 'jobs/job_repository.dart';
 import 'jobs/job_screen.dart';
+import 'theme/app_theme.dart';
 
 const apiBase = String.fromEnvironment('SCAN_API_BASE', defaultValue: 'http://10.0.2.2:8000/api/v1');
 
@@ -31,7 +32,8 @@ class DocScanApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'DocScan',
-      theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light(),
       home: CaptureScreen(
         onSubmit: (context, pages) => Navigator.of(context).push(MaterialPageRoute<void>(
           builder: (_) => JobScreen(repository: JobRepository(api: api, save: saveToDocuments), pages: pages),

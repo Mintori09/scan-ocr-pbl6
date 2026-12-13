@@ -18,6 +18,7 @@ from .config import Settings, canonical_sha
 
 SHA_CHECK = "length({c})=64 AND {c} NOT GLOB '*[^0-9a-f]*'"
 MIMES = {'image/jpeg': '.jpg', 'image/png': '.png', 'application/pdf': '.pdf',
+         'text/markdown; charset=utf-8': '.md',
          'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx'}
 STAGES = ('geometry', 'quality', 'enhance', 'layout', 'lines', 'recognize', 'ir')
 JOB_STATUSES = ('QUEUED', 'RUNNING', 'CANCEL_REQUESTED', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'CANCELLED')
@@ -84,9 +85,9 @@ CREATE TABLE IF NOT EXISTS document_revisions(id TEXT PRIMARY KEY, document_id T
 CREATE UNIQUE INDEX IF NOT EXISTS revisions_job_idx ON document_revisions(job_id) WHERE job_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS export_files(id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
   revision_id TEXT NOT NULL, job_id TEXT UNIQUE NOT NULL, artifact_id TEXT NOT NULL,
-  format TEXT NOT NULL CHECK(format IN ('docx','pdf')), mode TEXT NOT NULL CHECK(mode IN ('editable','high_fidelity')),
+  format TEXT NOT NULL CHECK(format IN ('docx','md','png','jpg','pdf')), mode TEXT NOT NULL CHECK(mode IN ('editable','high_fidelity')),
   pdf_kind TEXT CHECK(pdf_kind IN ('searchable','image')), diagnostics TEXT NOT NULL DEFAULT '{{}}', created_at TEXT NOT NULL,
-  CHECK((format='docx' AND pdf_kind IS NULL) OR (format='pdf' AND pdf_kind IS NOT NULL)),
+  CHECK((format IN ('docx','md','png','jpg') AND pdf_kind IS NULL) OR (format='pdf' AND pdf_kind IS NOT NULL)),
   FOREIGN KEY(document_id,revision_id) REFERENCES document_revisions(document_id,id),
   FOREIGN KEY(document_id,job_id) REFERENCES processing_jobs(document_id,id),
   FOREIGN KEY(document_id,artifact_id) REFERENCES artifacts(document_id,id));
@@ -364,9 +365,9 @@ class Store:
 
     # ----------------------------------------------------------------- exports
     def create_export(self, doc_id, rev_id, job_id, artifact_id, fmt, mode, pdf_kind, diagnostics=None) -> dict:
-        if fmt not in ('docx', 'pdf') or mode not in ('editable', 'high_fidelity'):
+        if fmt not in ('docx', 'md', 'png', 'jpg', 'pdf') or mode not in ('editable', 'high_fidelity'):
             raise StoreError('Định dạng/mode xuất không hợp lệ.')
-        if (fmt == 'docx') != (pdf_kind is None) or pdf_kind not in (None, 'searchable', 'image'):
+        if (fmt != 'pdf') != (pdf_kind is None) or pdf_kind not in (None, 'searchable', 'image'):
             raise StoreError('pdf_kind chỉ dùng cho PDF và bắt buộc với PDF.')
         export_id = new_id()
         self._exec('INSERT INTO export_files(id,document_id,revision_id,job_id,artifact_id,format,mode,pdf_kind,diagnostics,created_at)'
