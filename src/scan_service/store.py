@@ -138,6 +138,50 @@ class Store:
         self.db.execute('PRAGMA foreign_keys=ON')
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.executescript(DDL)
+        self._migrate_export_files()
+
+    def _migrate_export_files(self) -> None:
+        art_row = self.db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='artifacts'").fetchone()
+        if art_row and art_row[0] and 'text/markdown' not in art_row[0]:
+            mimes_sql = ','.join(repr(m) for m in MIMES)
+            self.db.executescript(f"""
+                PRAGMA foreign_keys=OFF;
+                PRAGMA legacy_alter_table=ON;
+                BEGIN;
+                ALTER TABLE artifacts RENAME TO artifacts_old;
+                CREATE TABLE artifacts(id TEXT PRIMARY KEY, document_id TEXT REFERENCES documents(id) ON DELETE CASCADE,
+                  kind TEXT NOT NULL, object_key TEXT UNIQUE NOT NULL, sha256 TEXT NOT NULL CHECK({SHA_CHECK.format(c='sha256')}),
+                  mime TEXT NOT NULL CHECK(mime IN ({mimes_sql})),
+                  size_bytes INTEGER NOT NULL CHECK(size_bytes>0), width_px INTEGER CHECK(width_px>0), height_px INTEGER CHECK(height_px>0),
+                  created_at TEXT NOT NULL, expires_at TEXT,
+                  CHECK(width_px IS NULL OR height_px IS NULL OR width_px*height_px<=25000000), UNIQUE(document_id,id));
+                INSERT INTO artifacts SELECT * FROM artifacts_old;
+                DROP TABLE artifacts_old;
+                COMMIT;
+                PRAGMA legacy_alter_table=OFF;
+                PRAGMA foreign_keys=ON;
+            """)
+        row = self.db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='export_files'").fetchone()
+        if row and row[0] and "'md'" not in row[0]:
+            self.db.executescript("""
+                PRAGMA foreign_keys=OFF;
+                PRAGMA legacy_alter_table=ON;
+                BEGIN;
+                ALTER TABLE export_files RENAME TO export_files_old;
+                CREATE TABLE export_files(id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                  revision_id TEXT NOT NULL, job_id TEXT UNIQUE NOT NULL, artifact_id TEXT NOT NULL,
+                  format TEXT NOT NULL CHECK(format IN ('docx','md','png','jpg','pdf')), mode TEXT NOT NULL CHECK(mode IN ('editable','high_fidelity')),
+                  pdf_kind TEXT CHECK(pdf_kind IN ('searchable','image')), diagnostics TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL,
+                  CHECK((format IN ('docx','md','png','jpg') AND pdf_kind IS NULL) OR (format='pdf' AND pdf_kind IS NOT NULL)),
+                  FOREIGN KEY(document_id,revision_id) REFERENCES document_revisions(document_id,id),
+                  FOREIGN KEY(document_id,job_id) REFERENCES processing_jobs(document_id,id),
+                  FOREIGN KEY(document_id,artifact_id) REFERENCES artifacts(document_id,id));
+                INSERT INTO export_files SELECT * FROM export_files_old;
+                DROP TABLE export_files_old;
+                COMMIT;
+                PRAGMA legacy_alter_table=OFF;
+                PRAGMA foreign_keys=ON;
+            """)
 
     # ------------------------------------------------------------------ helpers
     def _row(self, row):
