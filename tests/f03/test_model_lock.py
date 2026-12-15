@@ -17,7 +17,7 @@ class ModelLockTests(unittest.TestCase):
         locked = model_lock.verify_profiles((M4, VIETOCR))
         self.assertEqual(set(locked), {M4, VIETOCR})
         self.assertTrue(locked[M4]['sha256'].startswith('b9ff6d2a'))
-        self.assertTrue(locked[VIETOCR]['sha256'].startswith('69f688e2'))
+        self.assertTrue(locked[VIETOCR]['sha256'].startswith('77bc3964'))
         self.assertEqual(locked[M4]['ref'], f"{M4}@sha256:{locked[M4]['sha256']}")
 
     def test_tampered_temporary_copy_is_refused_and_original_untouched(self):

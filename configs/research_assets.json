@@ -136,8 +136,8 @@
       "kind": "recognition",
       "checkpoint": {
         "path": "models/ocr/esp32_stage4/best_vietocr.pth",
-        "size_bytes": 151793179,
-        "sha256": "69f688e2194996fc0408ebc57d9d3510ffd1ab17035909602f25824c805c736b"
+        "size_bytes": 151808803,
+        "sha256": "77bc3964343dc83e5321e59a96b07a83fcc51ce66df3c64145d902ab355bd287"
       },
       "config": {
         "path": "models/ocr/esp32_stage4/config_stage3_inference.yml",
@@ -242,11 +242,11 @@
           },
           {
             "path": "models/ocr/esp32_stage4/best_validation_metrics.json",
-            "size_bytes": 1954,
-            "sha256": "f1c09a9d10a7a3a9e779274c5867a0bb73df987a87a3ed912eb4a8052f4a8492"
+            "size_bytes": 2180,
+            "sha256": "df95a47dae1eaa8e5804a093f8d15c5604549892f1733b9edc261e1aeb692101"
           }
         ],
-        "notes": "Stage4 selected epoch0 is byte-identical to inherited Stage3 by local metadata SHA. Earlier VieBookRead continuation/V17 chain is not fully locally verified."
+        "notes": "Stage4 selected epoch0 is byte-identical to inherited Stage3 by local metadata SHA. Earlier VieBookRead continuation/V17 chain is not fully locally verified. 2026-12-16: checkpoint replaced by F03 v3 fine-tune (lr 5e-5, 3000 iter, Colab) of the previous Stage4 checkpoint (parent_checkpoint_sha256); previous files kept in models/ocr/esp32_stage4/previous_stage4_baseline/."
       },
       "rights": {
         "status": "UNKNOWN",

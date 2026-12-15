@@ -1,65 +1,92 @@
 {
-  "epoch": 0,
-  "cumulative_epoch": 20,
-  "checkpoint": "stage3_best_esp32.pth",
-  "checkpoint_sha256": "69f688e2194996fc0408ebc57d9d3510ffd1ab17035909602f25824c805c736b",
-  "selection_score": 0.32588411092247577,
-  "selection_rule": "mean(aggregate_validation_CER, validation_CER_length_ge_100)",
-  "metrics": {
-    "aggregate": {
-      "num_lines": 555,
-      "unique_line_count": 185,
-      "CER": 0.29584695692078244,
-      "WER": 0.45718901453957994,
-      "character_accuracy": 0.7041530430792176,
-      "exact_line_accuracy": 0.13873873873873874,
-      "coverage": 1.0
+  "checkpoint": "f03_v3_lr5e-5 best.pth (iter 1500, selected by real_val CER; tests unused for selection)",
+  "checkpoint_sha256": "77bc3964343dc83e5321e59a96b07a83fcc51ce66df3c64145d902ab355bd287",
+  "parent_checkpoint_sha256": "69f688e2194996fc0408ebc57d9d3510ffd1ab17035909602f25824c805c736b",
+  "selection_rule": "lowest real_val CER (test never used)",
+  "best_real_val_cer": 0.0081,
+  "baseline_on_v3_pack": {
+    "real_val.txt": {
+      "lines": 186,
+      "cer": 0.0732,
+      "exact": 0.301
     },
-    "length_ge_100": {
-      "num_lines": 117,
-      "unique_line_count": 39,
-      "CER": 0.3559212649241691,
-      "WER": 0.5347222222222222,
-      "character_accuracy": 0.6440787350758309,
-      "exact_line_accuracy": 0.0,
-      "coverage": 1.0
+    "real_test_raw.txt": {
+      "lines": 49,
+      "cer": 0.1141,
+      "exact": 0.347
     },
-    "length_lt_100": {
-      "num_lines": 438,
-      "unique_line_count": 146,
-      "CER": 0.26270582999554964,
-      "WER": 0.4119778346121057,
-      "character_accuracy": 0.7372941700044504,
-      "exact_line_accuracy": 0.17579908675799086,
-      "coverage": 1.0
+    "real_test_clean.txt": {
+      "lines": 49,
+      "cer": 0.1228,
+      "exact": 0.408
     },
-    "esp_1a": {
-      "num_lines": 185,
-      "unique_line_count": 185,
-      "CER": 0.3396145241782826,
-      "WER": 0.5472536348949919,
-      "character_accuracy": 0.6603854758217174,
-      "exact_line_accuracy": 0.043243243243243246,
-      "coverage": 1.0
+    "novel_test.txt": {
+      "lines": 117,
+      "cer": 0.06,
+      "exact": 0.256
     },
-    "esp_raw": {
-      "num_lines": 185,
-      "unique_line_count": 185,
-      "CER": 0.3443469282395457,
-      "WER": 0.5383683360258481,
-      "character_accuracy": 0.6556530717604543,
-      "exact_line_accuracy": 0.03783783783783784,
-      "coverage": 1.0
+    "novel_test_pad.txt": {
+      "lines": 117,
+      "cer": 0.0302,
+      "exact": 0.282
     },
-    "scan": {
-      "num_lines": 185,
-      "unique_line_count": 185,
-      "CER": 0.203579418344519,
-      "WER": 0.2859450726978998,
-      "character_accuracy": 0.796420581655481,
-      "exact_line_accuracy": 0.33513513513513515,
-      "coverage": 1.0
+    "real_caps_test.txt": {
+      "lines": 10,
+      "cer": 0.1122,
+      "exact": 0.4
     },
-    "selection_score": 0.32588411092247577
-  }
+    "synth_caps_test.txt": {
+      "lines": 150,
+      "cer": 0.0767,
+      "exact": 0.487
+    },
+    "synth_test.txt": {
+      "lines": 400,
+      "cer": 0.0208,
+      "exact": 0.838
+    }
+  },
+  "metrics_on_v3_pack": {
+    "real_val.txt": {
+      "lines": 186,
+      "cer": 0.0081,
+      "exact": 0.758
+    },
+    "real_test_raw.txt": {
+      "lines": 49,
+      "cer": 0.0301,
+      "exact": 0.673
+    },
+    "real_test_clean.txt": {
+      "lines": 49,
+      "cer": 0.0325,
+      "exact": 0.653
+    },
+    "novel_test.txt": {
+      "lines": 117,
+      "cer": 0.0023,
+      "exact": 0.872
+    },
+    "novel_test_pad.txt": {
+      "lines": 117,
+      "cer": 0.0024,
+      "exact": 0.88
+    },
+    "real_caps_test.txt": {
+      "lines": 10,
+      "cer": 0.0204,
+      "exact": 0.8
+    },
+    "synth_caps_test.txt": {
+      "lines": 150,
+      "cer": 0.0224,
+      "exact": 0.82
+    },
+    "synth_test.txt": {
+      "lines": 400,
+      "cer": 0.0079,
+      "exact": 0.907
+    }
+  },
+  "caveat": "Line-level CER on a small pack, labels read by Claude, not human-verified; not an independent accuracy claim."
 }

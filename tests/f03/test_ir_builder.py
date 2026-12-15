@@ -49,7 +49,7 @@ class IrBuilderTests(unittest.TestCase):
         ir = self.build([page(0, LINES)])
         validate_semantics(ir)
         self.assertTrue(any(r.startswith('originalM4@sha256:b9ff6d2a') for r in ir['model_refs']))
-        self.assertTrue(any(r.startswith('deployedVietOCRInheritedStage3@sha256:69f688e2') for r in ir['model_refs']))
+        self.assertTrue(any(r.startswith('deployedVietOCRInheritedStage3@sha256:77bc3964') for r in ir['model_refs']))
         elements = ir['pages'][0]['elements']
         self.assertEqual(len(elements), 2)                       # two paragraphs separated by the gap
         self.assertEqual(ir['pages'][0]['reading_order'], [e['element_id'] for e in elements])
