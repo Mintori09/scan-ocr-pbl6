@@ -111,7 +111,9 @@ class JobRepository {
           return;                                   // wait for proceed() or a retake
         }
       }
-      yield* _process();
+      await for (final state in _process()) {
+        yield state;
+      }
     } on ApiProblem catch (problem) {
       yield JobViewState(JobStage.failed, message: problem.detail.isEmpty ? 'Lỗi máy chủ (${problem.code}).' : problem.detail);
     } on http.ClientException {
@@ -122,7 +124,9 @@ class JobRepository {
   /// The user saw the quality warning and chose to process anyway.
   Stream<JobViewState> proceed() async* {
     try {
-      yield* _process();
+      await for (final state in _process()) {
+        yield state;
+      }
     } on ApiProblem catch (problem) {
       yield JobViewState(JobStage.failed, message: problem.detail.isEmpty ? 'Lỗi máy chủ (${problem.code}).' : problem.detail);
     } on http.ClientException {
@@ -154,6 +158,9 @@ class JobRepository {
     return issues;
   }
 
+  // `yield*` forwards a delegate's error past the try/catch around it, so errors from _process/_follow are re-yielded
+  // with `await for` to reach the network-message handler below.
+
   /// Retry: a failed job gets a server-side retry; an interrupted upload resends with the same keys.
   Stream<JobViewState> retry(List<PageImage> pages) async* {
     if (_jobId == null) {
@@ -163,12 +170,16 @@ class JobRepository {
     try {
       final current = await api.getJob(_jobId!);
       if (!const {'FAILED', 'CANCELLED'}.contains(current.status)) {
-        yield* _follow(current);
+        await for (final state in _follow(current)) {
+          yield state;
+        }
         return;
       }
       final child = await api.retryJob(_jobId!, idempotencyKey: newIdempotencyKey());
       _jobId = child.id;
-      yield* _follow(child);
+      await for (final state in _follow(child)) {
+        yield state;
+      }
     } on ApiProblem catch (problem) {
       yield JobViewState(JobStage.failed, message: problem.detail);
     } on http.ClientException {
