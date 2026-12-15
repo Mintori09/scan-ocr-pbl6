@@ -328,6 +328,34 @@ class Store:
     def list_pages(self, doc_id):
         return self._all('SELECT * FROM document_pages WHERE document_id=? ORDER BY page_index', (doc_id,))
 
+    def reorder_pages(self, doc_id, page_ids: list) -> list:
+        """Give the document's pages the order of `page_ids`, which must be a permutation of the current pages.
+        All or nothing. Refused while a processing job runs (it reads the pages in order)."""
+        with self.lock:
+            current = [r['id'] for r in self._all('SELECT id FROM document_pages WHERE document_id=? ORDER BY page_index',
+                                                  (doc_id,))]
+            if len(page_ids) != len(current) or set(page_ids) != set(current):
+                raise StoreError('page_ids phải là một hoán vị của đúng các trang hiện có.', 'INVALID_INPUT', 422)
+            if self._one("SELECT 1 FROM processing_jobs WHERE document_id=? AND kind='process' AND status IN "
+                         "('QUEUED','RUNNING','CANCEL_REQUESTED')", (doc_id,)):
+                raise StoreError('Đang xử lý tài liệu; hãy đổi thứ tự sau khi xong hoặc hủy tác vụ.', 'STATE_CONFLICT', 409)
+            # page_index is UNIQUE per document and CHECKed to 0..39, so a 40-page reversal has no free slot to pass
+            # through: park the rows on negative indexes with the CHECK off, then settle them, then switch it back on.
+            self.db.execute('BEGIN IMMEDIATE')
+            try:
+                self.db.execute('PRAGMA ignore_check_constraints=ON')
+                for index, page_id in enumerate(page_ids):
+                    self.db.execute('UPDATE document_pages SET page_index=? WHERE id=?', (-1 - index, page_id))
+                self.db.execute('UPDATE document_pages SET page_index=-page_index-1 WHERE document_id=?', (doc_id,))
+                self.db.execute('PRAGMA ignore_check_constraints=OFF')
+                self.db.execute('COMMIT')
+            except Exception:
+                self.db.execute('PRAGMA ignore_check_constraints=OFF')
+                self.db.execute('ROLLBACK')
+                raise
+            self.touch_document(doc_id)
+        return self.list_pages(doc_id)
+
     def set_prepare(self, page_id, prepare: dict):
         self._exec('UPDATE document_pages SET prepare_json=? WHERE id=?', (json.dumps(prepare), page_id))
         return self.get_page(page_id)

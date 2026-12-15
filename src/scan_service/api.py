@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 
-from fastapi import Body, FastAPI, File, Header, Request, UploadFile
+from fastapi import Body, FastAPI, File, Header, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -61,6 +61,10 @@ class Prepare(Strict):
     rotation: int
     corners: list[list[float]] | None
     outline: list[list[list[float]]] | None = None      # T099: points along the 4 edges
+
+
+class PageOrder(Strict):
+    page_ids: list[str] = Field(min_length=1, max_length=40)
 
 
 class JobCreate(Strict):
@@ -321,6 +325,24 @@ def create_app(settings: Settings | None = None, start_worker: bool = True, proc
             payload = [canonical_sha({'n': n, 'sha': hashlib.sha256(d).hexdigest()}) for n, d, *_ in blobs]
             return idempotent(user, f'sources:{document_id}', idempotency_key, payload, create)
         return create()
+
+    def page_list(pages, limit=None, offset=0):
+        window = pages[offset:] if limit is None else pages[offset:offset + limit]
+        more = limit is not None and offset + limit < len(pages)
+        return {'items': [page_out(store, p) for p in window], 'next_cursor': str(offset + limit) if more else None}
+
+    @app.get(prefix + '/documents/{document_id}/pages')
+    def get_pages(document_id: str, limit: int = Query(default=20, ge=1, le=100), cursor: str | None = None,
+                  authorization: str | None = Header(default=None)):
+        owned_document(document_id, user_of(authorization))
+        if cursor is not None and not cursor.isdigit():
+            raise ApiProblem(422, 'INVALID_INPUT', 'cursor không hợp lệ.')
+        return page_list(store.list_pages(document_id), limit, int(cursor or 0))
+
+    @app.patch(prefix + '/documents/{document_id}/pages/order')
+    def patch_page_order(document_id: str, body: PageOrder, authorization: str | None = Header(default=None)):
+        owned_document(document_id, user_of(authorization))
+        return page_list(store.reorder_pages(document_id, body.page_ids))
 
     @app.patch(prefix + '/documents/{document_id}/pages/{page_id}/prepare')
     def patch_prepare(document_id: str, page_id: str, body: Prepare, authorization: str | None = Header(default=None)):
