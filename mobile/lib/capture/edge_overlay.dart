@@ -109,7 +109,7 @@ class EdgeOverlay extends StatelessWidget {
       return CustomPaint(
         size: Size(box.maxWidth, box.maxHeight),
         painter: QuadPainter(q?.scale(box.maxWidth / w, box.maxHeight / h), fill: true,
-            color: const Color(0xFF00C853)),
+            color: const Color(0xFF58F2C7)),
       );
     });
   }

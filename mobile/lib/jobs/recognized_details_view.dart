@@ -6,7 +6,7 @@ import '../theme/app_theme.dart';
 import 'bbox_overlay_view.dart';
 import 'job_repository.dart';
 
-/// Displays recognized OCR output in 3 tabs: BBox overlay, reading-order text, and details table.
+/// The same line object links the source polygon, reading-order text and canonical bbox.
 class RecognizedDetailsView extends StatefulWidget {
   const RecognizedDetailsView({super.key, required this.pages, required this.lines});
 
@@ -18,176 +18,226 @@ class RecognizedDetailsView extends StatefulWidget {
 }
 
 class _RecognizedDetailsViewState extends State<RecognizedDetailsView> {
+  static const _tabs = ['Ảnh gốc', 'Văn bản', 'Chi tiết'];
+  final _anchor = GlobalKey();
   int _tab = 0;
-  int _pageIndex = 0;
+  int _page = 0;
+  RecognizedLine? _selected;
+
+  void _open(int tab, [RecognizedLine? line]) {
+    setState(() {
+      _tab = tab;
+      if (line != null) {
+        _selected = line;
+        if (line.pageIndex >= 0 && line.pageIndex < widget.pages.length) {
+          _page = line.pageIndex;
+        }
+      }
+    });
+    if (_selected != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final anchor = _anchor.currentContext;
+        if (anchor != null) Scrollable.ensureVisible(anchor, alignment: .4);
+      });
+    }
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final fullText = widget.lines.map((l) => l.text).where((t) => t.isNotEmpty).join('\n');
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Text('Kết quả nhận diện',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppTheme.ink)),
-                const Spacer(),
-                if (widget.pages.length > 1)
-                  DropdownButton<int>(
-                    value: _pageIndex,
-                    underline: const SizedBox.shrink(),
-                    isDense: true,
-                    items: [
-                      for (var i = 0; i < widget.pages.length; i++)
-                        DropdownMenuItem(value: i, child: Text('Trang ${i + 1}')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _pageIndex = v);
-                    },
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 0, icon: Icon(Icons.crop_free, size: 16), label: Text('Khung chữ')),
-                ButtonSegment(value: 1, icon: Icon(Icons.notes_rounded, size: 16), label: Text('Văn bản')),
-                ButtonSegment(value: 2, icon: Icon(Icons.table_chart_outlined, size: 16), label: Text('Bảng chi tiết')),
-              ],
-              selected: {_tab},
-              onSelectionChanged: (s) => setState(() => _tab = s.first),
-            ),
-            const SizedBox(height: 14),
-            if (_tab == 0)
-              widget.pages.isEmpty
-                  ? const Text('Không có ảnh trang.', style: TextStyle(color: AppTheme.muted))
-                  : BboxOverlayView(
-                      imageBytes: widget.pages[_pageIndex].preview ?? widget.pages[_pageIndex].bytes,
-                      lines: widget.lines,
-                      pageIndex: _pageIndex,
-                    ),
-            if (_tab == 1) _TextOrderTab(fullText: fullText, count: widget.lines.length),
-            if (_tab == 2) _DetailsTableTab(lines: widget.lines),
-          ],
-        ),
-      ),
-    );
+  void didUpdateWidget(RecognizedDetailsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_page >= widget.pages.length) _page = 0;
+    if (_selected != null && !widget.lines.contains(_selected)) {
+      _selected = null;
+    }
   }
-}
-
-class _TextOrderTab extends StatelessWidget {
-  const _TextOrderTab({required this.fullText, required this.count});
-  final String fullText;
-  final int count;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Text('Thứ tự đọc ($count dòng)', style: const TextStyle(fontSize: 13, color: AppTheme.muted)),
-            const Spacer(),
-            TextButton.icon(
-              onPressed: fullText.isEmpty
-                  ? null
-                  : () {
-                      Clipboard.setData(ClipboardData(text: fullText));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Đã sao chép văn bản trích xuất.')),
-                      );
-                    },
-              icon: const Icon(Icons.copy_rounded, size: 16),
-              label: const Text('Sao chép'),
-            ),
-          ],
-        ),
-        Container(
-          padding: const EdgeInsets.all(12),
-          constraints: const BoxConstraints(maxHeight: 320),
-          decoration: BoxDecoration(
-            color: AppTheme.surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppTheme.border),
+        _tabStrip(),
+        const SizedBox(height: 12),
+        if (_tab == 0) ..._imageTab(),
+        if (_tab == 1) ..._textTab(),
+        if (_tab == 2) ..._tableTab(),
+        if (widget.lines.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text('Chưa trích xuất được văn bản.', style: TextStyle(color: AppTheme.muted)),
           ),
-          child: SingleChildScrollView(
-            child: SelectableText(
-              fullText.isEmpty ? 'Chưa trích xuất được văn bản.' : fullText,
-              style: const TextStyle(fontSize: 14, height: 1.5, color: AppTheme.ink),
-            ),
-          ),
-        ),
       ],
     );
   }
-}
 
-class _DetailsTableTab extends StatelessWidget {
-  const _DetailsTableTab({required this.lines});
-  final List<RecognizedLine> lines;
-
-  @override
-  Widget build(BuildContext context) {
-    if (lines.isEmpty) {
-      return const Text('Không có dữ liệu dòng nhận diện.', style: TextStyle(color: AppTheme.muted));
-    }
-    return Container(
-      constraints: const BoxConstraints(maxHeight: 360),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.vertical,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
-            headingRowHeight: 40,
-            dataRowMinHeight: 38,
-            dataRowMaxHeight: 56,
-            columnSpacing: 16,
-            headingRowColor: WidgetStateProperty.all(AppTheme.surface),
-            columns: const [
-              DataColumn(label: Text('#', style: TextStyle(fontWeight: FontWeight.w700))),
-              DataColumn(label: Text('text', style: TextStyle(fontWeight: FontWeight.w700))),
-              DataColumn(label: Text('confidence', style: TextStyle(fontWeight: FontWeight.w700))),
-              DataColumn(label: Text('bbox', style: TextStyle(fontWeight: FontWeight.w700))),
-            ],
-            rows: [
-              for (var i = 0; i < lines.length; i++)
-                DataRow(cells: [
-                  DataCell(Text('${i + 1}', style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]))),
-                  DataCell(ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 220),
-                    child: Text(lines[i].text, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  )),
-                  DataCell(
-                    Text(
-                      lines[i].confidence == null ? '—' : '${(lines[i].confidence! * 100).toStringAsFixed(1)}%',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.confidenceColor(lines[i].confidence),
-                        fontFeatures: const [FontFeature.tabularFigures()],
+  Widget _tabStrip() => IntrinsicHeight(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < _tabs.length; i++)
+          Expanded(
+            child: Semantics(
+              selected: _tab == i,
+              button: true,
+              child: InkWell(
+                onTap: () => _open(i),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        width: _tab == i ? 2 : 1,
+                        color: _tab == i ? AppTheme.primary : AppTheme.border,
                       ),
                     ),
                   ),
-                  DataCell(Text(
-                    lines[i].bbox.length == 4
-                        ? '[${lines[i].bbox.map((v) => v.round()).join(', ')}]'
-                        : '—',
-                    style: const TextStyle(fontSize: 12, color: AppTheme.muted,
-                        fontFeatures: [FontFeature.tabularFigures()]),
-                  )),
-                ]),
-            ],
+                  child: Text(
+                    _tabs[i],
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: _tab == i ? AppTheme.primary : AppTheme.muted,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
+      ],
+    ),
+  );
+
+  List<Widget> _imageTab() {
+    if (widget.pages.isEmpty) return const [Text('Không có ảnh trang.')];
+    final selected = _selected;
+    return [
+      if (widget.pages.length > 1)
+        DropdownButton<int>(
+          value: _page,
+          items: [
+            for (var i = 0; i < widget.pages.length; i++)
+              DropdownMenuItem(value: i, child: Text('Trang ${i + 1}')),
+          ],
+          onChanged: (value) {
+            if (value == null) return;
+            setState(() {
+              _page = value;
+              _selected = null;
+            });
+          },
+        ),
+      BboxOverlayView(
+        key: _anchor,
+        imageBytes: widget.pages[_page].bytes,
+        lines: widget.lines,
+        pageIndex: _page,
+        selected: selected,
+        onSelect: (line) => setState(() => _selected = line),
+        onDetails: (line) => _open(2, line),
+      ),
+    ];
+  }
+
+  List<Widget> _textTab() => [
+    if (widget.lines.isNotEmpty)
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text('Thứ tự đọc (${widget.lines.length} dòng)', style: const TextStyle(color: AppTheme.muted)),
+          TextButton.icon(
+            onPressed: _copy,
+            icon: const Icon(Icons.copy, size: 18),
+            label: const Text('Sao chép'),
+          ),
+        ],
+      ),
+    for (final line in widget.lines)
+      _selectable(line, Text(line.text, style: const TextStyle(fontSize: 16, height: 1.5))),
+  ];
+
+  Future<void> _copy() async {
+    final fullText = widget.lines.map((l) => l.text).where((t) => t.isNotEmpty).join('\n');
+    try {
+      await Clipboard.setData(ClipboardData(text: fullText));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã sao chép văn bản.')));
+      }
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Không thể sao chép văn bản.')));
+      }
+    }
+  }
+
+  Widget _selectable(RecognizedLine line, Widget child) => Material(
+    key: _selected == line ? _anchor : null,
+    color: _selected == line ? AppTheme.primarySoft : Colors.transparent,
+    child: InkWell(
+      onTap: () => _open(0, line),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+        alignment: Alignment.centerLeft,
+        child: child,
+      ),
+    ),
+  );
+
+  String _score(RecognizedLine line) =>
+      line.confidence == null ? '—' : '${(line.confidence! * 100).toStringAsFixed(1)}%';
+
+  List<Widget> _tableTab() => [
+    const Text('bbox theo pixel trên trang đã nắn', style: TextStyle(color: AppTheme.muted, fontSize: 13)),
+    const SizedBox(height: 10),
+    _columns(const Text('text'), const Text('confidence'), const Text('bbox')),
+    const Divider(),
+    for (final line in widget.lines) ...[
+      _selectable(
+        line,
+        _columns(
+          Text(line.text),
+          Text(_score(line), style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(line.bbox.isEmpty ? '—' : '[${line.bbox.map((v) => v.round()).join(', ')}]'),
         ),
       ),
-    );
-  }
+      const Divider(height: 1),
+    ],
+  ];
+
+  Widget _columns(Widget text, Widget confidence, Widget bbox) => LayoutBuilder(
+    builder: (context, constraints) {
+      final stacked = constraints.maxWidth < MediaQuery.textScalerOf(context).scale(300);
+      final fields = Row(
+        children: [
+          Expanded(flex: 4, child: confidence),
+          const SizedBox(width: 4),
+          Expanded(flex: 5, child: bbox),
+        ],
+      );
+      return DefaultTextStyle(
+        style: const TextStyle(
+          fontSize: 13,
+          color: AppTheme.ink,
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
+        child: stacked
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [text, const SizedBox(height: 4), fields],
+              )
+            : Row(
+                children: [
+                  Expanded(flex: 5, child: text),
+                  const SizedBox(width: 6),
+                  Expanded(flex: 9, child: fields),
+                ],
+              ),
+      );
+    },
+  );
 }

@@ -1,19 +1,24 @@
-// FR-001/FR-002: take photos with the live page outline (US2) or pick from the gallery; every page goes through the
-// automatic crop and the 4-corner editor before it is added.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../crop/crop_editor_screen.dart';
 import '../crop/crop_pipeline.dart';
 import '../jobs/job_repository.dart';
+import '../library/library_screen.dart';
+import '../library/scan_store.dart';
 import '../theme/app_theme.dart';
 import 'live_capture_screen.dart';
 
-typedef OpenJob = void Function(BuildContext context, List<PageImage> pages);
+typedef OpenJob = FutureOr<void> Function(BuildContext context, List<PageImage> pages);
 
 class CaptureScreen extends StatefulWidget {
-  const CaptureScreen({super.key, required this.onSubmit, ImagePicker? picker}) : _picker = picker;
+  const CaptureScreen({super.key, required this.onSubmit, this.store, this.onOpenSaved, ImagePicker? picker})
+    : _picker = picker;
   final OpenJob onSubmit;
+  final ScanStore? store;
+  final OpenSaved? onOpenSaved;
   final ImagePicker? _picker;
 
   @override
@@ -21,177 +26,189 @@ class CaptureScreen extends StatefulWidget {
 }
 
 class _CaptureScreenState extends State<CaptureScreen> {
-  static const maxPages = 40;
-  final _pages = <PageImage>[];
-  late final ImagePicker _picker = widget._picker ?? ImagePicker();
+  bool _library = false;
+  bool _busy = false;
+  int _version = 0;
 
-  Future<void> _camera() async {
-    if (_pages.length >= maxPages) return;
-    final page = await Navigator.of(context).push<PageImage>(
-        MaterialPageRoute(builder: (_) => LiveCaptureScreen(pageNumber: _pages.length + 1)));
-    if (page != null && mounted) setState(() => _pages.add(page));
+  Future<PageImage?> _gallery() async {
+    final file = await (widget._picker ?? ImagePicker()).pickImage(source: ImageSource.gallery);
+    if (!mounted || file == null) return null;
+    final png = file.name.toLowerCase().endsWith('.png');
+    final draft = await prepareCapture(await file.readAsBytes(), png ? 'image/png' : 'image/jpeg');
+    if (!mounted) return null;
+    return Navigator.of(context).push<PageImage>(
+      MaterialPageRoute(
+        builder: (_) => CropEditorScreen(draft: draft, name: png ? 'trang.png' : 'trang.jpg'),
+      ),
+    );
   }
 
-  Future<void> _gallery() async {
-    final files = await _picker.pickMultiImage(limit: maxPages - _pages.length);
-    for (final file in files) {
-      if (_pages.length >= maxPages || !mounted) break;
-      final mime = file.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
-      final CaptureDraft draft;
-      try {
-        draft = await prepareCapture(await file.readAsBytes(), mime);
-      } on FormatException {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không đọc được ảnh ${file.name}.')));
-        }
-        continue;
+  Future<void> _capture(bool camera) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      var gallery = !camera;
+      PageImage? page;
+      if (camera) {
+        page = await Navigator.of(context).push<PageImage>(
+          MaterialPageRoute(
+            builder: (_) => LiveCaptureScreen(pageNumber: 1, onGallery: () => gallery = true),
+          ),
+        );
       }
-      if (!mounted) return;
-      final page = await Navigator.of(context).push<PageImage>(
-          MaterialPageRoute(builder: (_) => CropEditorScreen(draft: draft, name: file.name)));
-      if (page != null && mounted) setState(() => _pages.add(page));
+      if (mounted && gallery) page = await _gallery();
+      if (mounted && page != null) await widget.onSubmit(context, [page]);
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Không thể mở ảnh. Hãy kiểm tra quyền truy cập hoặc chọn ảnh khác.')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _version++;
+        });
+      }
     }
   }
 
   @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: _library
+          ? const Text('Tài liệu đã lưu')
+          : const Row(
+              children: [
+                Icon(Icons.document_scanner_outlined, color: AppTheme.primary, size: 27),
+                SizedBox(width: 10),
+                Text('DocScan'),
+              ],
+            ),
+    ),
+    body: LibraryScreen(
+      key: ValueKey((_library, _version)),
+      store: widget.store,
+      onOpenSaved: widget.onOpenSaved,
+      onScan: () => _capture(true),
+      onShowAll: () => setState(() => _library = true),
+      homeHeader: _library ? null : _ScanHeader(capture: _busy ? null : _capture),
+    ),
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: _library ? 1 : 0,
+      onDestinationSelected: (i) => setState(() => _library = i == 1),
+      indicatorColor: AppTheme.primarySoft,
+      backgroundColor: AppTheme.card,
+      destinations: const [
+        NavigationDestination(icon: Icon(Icons.center_focus_strong), label: 'Quét'),
+        NavigationDestination(icon: Icon(Icons.folder_outlined), label: 'Đã lưu'),
+      ],
+    ),
+  );
+}
+
+class _ScanHeader extends StatelessWidget {
+  const _ScanHeader({required this.capture});
+  final void Function(bool)? capture;
+
+  @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('DocScan'),
-        actions: [
-          if (_pages.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primarySoft,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    '${_pages.length} trang',
-                    style: const TextStyle(color: AppTheme.primary, fontWeight: FontWeight.w700, fontSize: 12),
-                  ),
-                ),
-              ),
-            ),
-        ],
+    final camera = FilledButton.icon(
+      onPressed: capture == null ? null : () => capture!(true),
+      icon: const Icon(Icons.camera_alt_outlined, size: 18),
+      label: const Text('Chụp ảnh'),
+      style: FilledButton.styleFrom(padding: const EdgeInsets.all(10), minimumSize: const Size(0, 48)),
+    );
+    final gallery = OutlinedButton.icon(
+      onPressed: capture == null ? null : () => capture!(false),
+      icon: const Icon(Icons.image_outlined, size: 18),
+      label: const Text('Chọn ảnh'),
+      style: OutlinedButton.styleFrom(
+        backgroundColor: AppTheme.card,
+        padding: const EdgeInsets.all(10),
+        minimumSize: const Size(0, 48),
       ),
-      body: _pages.isEmpty
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 56,
-                          height: 56,
-                          decoration: BoxDecoration(
-                            color: AppTheme.primarySoft,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: const Icon(Icons.document_scanner_outlined, color: AppTheme.primary, size: 28),
-                        ),
-                        const SizedBox(height: 16),
-                        const Text('Chụp hoặc chọn ảnh tài liệu',
-                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppTheme.ink)),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Tự động cắt trang, làm nét và trích xuất văn bản tiếng Việt sang Word, Markdown, Ảnh hoặc PDF.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 13.5, color: AppTheme.muted, height: 1.4),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            )
-          : GridView.builder(
-              padding: const EdgeInsets.all(14),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 0.74,
-              ),
-              itemCount: _pages.length,
-              itemBuilder: (context, i) => Card(
-                clipBehavior: Clip.antiAlias,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.memory(_pages[i].preview ?? _pages[i].bytes, fit: BoxFit.cover),
-                    Positioned(
-                      right: 6,
-                      top: 6,
-                      child: IconButton.filled(
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.black.withValues(alpha: 0.55),
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(32, 32),
-                        ),
-                        tooltip: 'Bỏ trang',
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => setState(() => _pages.removeAt(i)),
-                      ),
-                    ),
-                    Positioned(
-                      left: 8,
-                      bottom: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.65),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text('Trang ${i + 1}',
-                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+    );
+    return Container(
+      margin: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(color: const Color(0xffdcf7f0), borderRadius: BorderRadius.circular(24)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 136, child: CustomPaint(painter: _PageIllustration())),
+          const SizedBox(height: 14),
+          const Text(
+            'Quét tài liệu',
+            style: TextStyle(
+              fontSize: 24,
+              letterSpacing: -0.7,
+              color: Color(0xff10483f),
+              fontWeight: FontWeight.w700,
             ),
-      bottomNavigationBar: SafeArea(
-        child: Container(
-          decoration: const BoxDecoration(
-            color: AppTheme.card,
-            border: Border(top: BorderSide(color: AppTheme.border)),
           ),
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-          child: Row(children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _camera,
-                icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                label: const Text('Chụp'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _gallery,
-                icon: const Icon(Icons.photo_library_outlined, size: 18),
-                label: const Text('Thư viện'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: _pages.isEmpty ? null : () => widget.onSubmit(context, List.of(_pages)),
-                icon: const Icon(Icons.auto_awesome_outlined, size: 18),
-                label: Text('Xử lý (${_pages.length})'),
-              ),
-            ),
-          ]),
-        ),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final size = MediaQuery.textScalerOf(context).scale(14);
+              if (constraints.maxWidth < 18 * size + 24) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [camera, const SizedBox(height: 8), gallery],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: camera),
+                  const SizedBox(width: 8),
+                  Expanded(child: gallery),
+                ],
+              );
+            },
+          ),
+          if (capture == null) const LinearProgressIndicator(),
+        ],
       ),
     );
   }
+}
+
+class _PageIllustration extends CustomPainter {
+  const _PageIllustration();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.translate(size.width / 2, size.height / 2);
+    final ink = Paint()
+      ..color = AppTheme.primary
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    for (final x in [-1.0, 1.0]) {
+      for (final y in [-1.0, 1.0]) {
+        canvas.save();
+        canvas.scale(x, y);
+        canvas.drawLine(const Offset(65, 53), const Offset(83, 53), ink);
+        canvas.drawLine(const Offset(83, 53), const Offset(83, 35), ink);
+        canvas.restore();
+      }
+    }
+    canvas.save();
+    canvas.rotate(-.15);
+    final sheet = RRect.fromRectAndRadius(const Rect.fromLTWH(-44, -54, 88, 108), const Radius.circular(5));
+    canvas.drawRRect(sheet.shift(const Offset(6, 5)), Paint()..color = const Color(0xff73cab9));
+    canvas.drawRRect(sheet, Paint()..color = AppTheme.card);
+    canvas.drawRect(const Rect.fromLTWH(-31, -39, 44, 8), Paint()..color = AppTheme.ink);
+    for (var i = 0; i < 7; i++) {
+      canvas.drawRect(
+        Rect.fromLTWH(-31, -20.0 + i * 10, i == 6 ? 36 : 62, 2),
+        Paint()..color = const Color(0xff96adb4),
+      );
+    }
+    canvas.restore();
+    canvas.drawLine(const Offset(-91, 0), const Offset(91, 0), ink);
+  }
+
+  @override
+  bool shouldRepaint(_PageIllustration oldDelegate) => false;
 }

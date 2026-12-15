@@ -5302,7 +5302,7 @@ components:
       - if:
           properties:
             format:
-              const: docx
+              enum: [docx, md, png, jpg]
           required:
           - format
         then:
@@ -5320,9 +5320,7 @@ components:
         revision_id: *id003
         format:
           type: string
-          enum:
-          - docx
-          - pdf
+          enum: [docx, md, png, jpg, pdf]
         mode:
           type: string
           enum:
@@ -5354,9 +5352,7 @@ components:
         revision_id: *id003
         format:
           type: string
-          enum:
-          - docx
-          - pdf
+          enum: [docx, md, png, jpg, pdf]
         mode:
           type: string
           enum:
@@ -5377,6 +5373,25 @@ components:
           items: *id004
         diagnostics:
           type: object
+          properties:
+            recognized_lines:
+              type: array
+              description: Reading order. bbox and page dimensions use canonical pixels. Source geometry is optional and uses the upright upload before cropping.
+              items:
+                type: object
+                dependentRequired:
+                  source_polygon: [source_width, source_height]
+                  source_width: [source_polygon, source_height]
+                  source_height: [source_polygon, source_width]
+                properties:
+                  source_polygon:
+                    $ref: ./document_ir.schema.json#/$defs/line/properties/source_polygon
+                  source_width:
+                    type: integer
+                    minimum: 1
+                  source_height:
+                    type: integer
+                    minimum: 1
       required:
       - id
       - document_id

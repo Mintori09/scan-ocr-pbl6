@@ -70,10 +70,13 @@ class RecognizedLine {
       : pageIndex = j['page_index'] as int? ?? 0,
         lineId = j['line_id'] as String? ?? '',
         text = j['text'] as String? ?? '',
-        confidence = (j['confidence'] as num?)?.toDouble(),
-        bbox = [for (final v in (j['bbox'] as List? ?? const [])) (v as num).toDouble()],
+        confidence = _score(j['confidence']),
+        bbox = _box(j['bbox']),
         pageWidth = (j['page_width'] as num?)?.toDouble(),
-        pageHeight = (j['page_height'] as num?)?.toDouble();
+        pageHeight = (j['page_height'] as num?)?.toDouble(),
+        sourceWidth = _dimension(j['source_width']),
+        sourceHeight = _dimension(j['source_height']),
+        sourcePolygon = _polygon(j);
 
   final int pageIndex;
   final String lineId;
@@ -82,6 +85,46 @@ class RecognizedLine {
   final List<double> bbox;
   final double? pageWidth;
   final double? pageHeight;
+
+  // These describe the upright, uncropped upload. bbox always belongs to the rectified page.
+  final int? sourceWidth;
+  final int? sourceHeight;
+  final List<List<double>> sourcePolygon;
+
+  static int? _dimension(Object? value) => value is int && value > 0 ? value : null;
+
+  static double? _score(Object? value) =>
+      value is num && value >= 0 && value <= 1 ? value.toDouble() : null;
+
+  static List<double> _box(Object? box) {
+    if (box is! List || box.length != 4 || box.any((v) => v is! num || !v.isFinite)) return const [];
+    return List.unmodifiable(box.cast<num>().map((v) => v.toDouble()));
+  }
+
+  static List<List<double>> _polygon(Map<String, dynamic> json) {
+    final w = _dimension(json['source_width']);
+    final h = _dimension(json['source_height']);
+    final points = json['source_polygon'];
+    if (w == null || h == null || points is! List || points.length < 4 || points.length > 256) return const [];
+    final result = <List<double>>[];
+    for (final point in points) {
+      if (point is! List || point.length != 2) return const [];
+      final x = point[0], y = point[1];
+      if (x is! num || !x.isFinite || x < 0 || x > w - 1 || y is! num || !y.isFinite || y < 0 || y > h - 1) {
+        return const [];
+      }
+      result.add(List<double>.unmodifiable([x.toDouble(), y.toDouble()]));
+    }
+    return List.unmodifiable(result);
+  }
+
+  Map<String, dynamic> toJson() => {
+    'page_index': pageIndex, 'line_id': lineId, 'text': text, 'confidence': confidence,
+    'bbox': bbox, 'page_width': pageWidth, 'page_height': pageHeight,
+    if (sourcePolygon.isNotEmpty) ...{
+      'source_width': sourceWidth, 'source_height': sourceHeight, 'source_polygon': sourcePolygon,
+    },
+  };
 }
 
 class ExportInfo {
@@ -122,7 +165,9 @@ class QualityInfo {
 }
 
 class ScanApi {
-  ScanApi({required this.baseUrl, required this.client, required this.tokens});
+  ScanApi({required this.baseUrl, required this.client, required this.tokens,
+      this.requestTimeout = const Duration(minutes: 2)});
+  final Duration requestTimeout;
   final Uri baseUrl;
   final http.Client client;
   final TokenStore tokens;
@@ -153,7 +198,11 @@ class ScanApi {
   }
 
   /// Sends with the device token; on 401 the token is dropped and a new one is requested once.
-  Future<http.Response> _send(Future<http.Response> Function(Map<String, String> auth) call) async {
+  Future<http.Response> _send(Future<http.Response> Function(Map<String, String> auth) call) =>
+      _authorized(call).timeout(requestTimeout, onTimeout: () =>
+        throw ApiProblem(408, 'TIMEOUT', 'Máy chủ chưa phản hồi. Hãy thử lại.'));
+
+  Future<http.Response> _authorized(Future<http.Response> Function(Map<String, String> auth) call) async {
     var response = await call({'Authorization': 'Bearer ${await _token()}'});
     if (response.statusCode == 401) {
       await tokens.write(null);

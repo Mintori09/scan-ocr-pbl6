@@ -9,7 +9,8 @@ import 'package:http/http.dart' as http;
 import '../api/client.dart';
 
 class PageImage {
-  PageImage(this.bytes, this.mime, this.name, {this.corners, this.outline, this.preview});
+  PageImage(this.bytes, this.mime, this.name, {this.corners, this.outline, this.preview, this.rotation = 0});
+  final int rotation;
 
   /// The original photo, uploaded as is (the server keeps it and rectifies with [corners]).
   final Uint8List bytes;
@@ -71,6 +72,15 @@ class JobRepository {
   String? _jobKey;
   String? _revisionId;
   bool _partial = false;
+  String? get documentId => _documentId;
+  String? get revisionId => _revisionId;
+  bool get isPartial => _partial;
+
+  void resumeExport(String document, String revision, {required bool partial}) {
+    _documentId = document;
+    _revisionId = revision;
+    _partial = partial;
+  }
 
   /// Upload every page not yet uploaded (same keys on resend), then process and export.
   Stream<JobViewState> run(List<PageImage> pages, {String title = 'Bản quét'}) async* {
@@ -84,19 +94,20 @@ class JobRepository {
             idempotencyKey: _pageKeys.putIfAbsent(i, newIdempotencyKey));
         _pageIds[i] = ids.single;
         _uploaded.add(i);
-        yield JobViewState(JobStage.uploading, progress: (100 * (i + 1) / pages.length).round());
+        yield JobViewState(JobStage.uploading, progress: (10 * (i + 1) / pages.length).round());
       }
       for (var i = 0; i < pages.length; i++) {
-        if (_prepared.contains(i) || pages[i].corners == null) continue;
-        await api.setPrepare(_documentId!, _pageIds[i]!, corners: pages[i].corners, outline: pages[i].outline);
+        final page = pages[i];
+        if (_prepared.contains(i) || (page.corners == null && page.rotation == 0)) continue;
+        await api.setPrepare(_documentId!, _pageIds[i]!, corners: page.corners, outline: page.outline, rotation: page.rotation);
         _prepared.add(i);
       }
       if (!_qualityChecked) {
-        yield const JobViewState(JobStage.checkingQuality);
+        yield const JobViewState(JobStage.checkingQuality, progress: 15);
         final issues = await _checkQuality(pages.length);
         _qualityChecked = true;
         if (issues.isNotEmpty) {
-          yield JobViewState(JobStage.qualityReview, qualityIssues: issues);
+          yield JobViewState(JobStage.qualityReview, progress: 15, qualityIssues: issues);
           return;                                   // wait for proceed() or a retake
         }
       }
@@ -132,7 +143,7 @@ class JobRepository {
     for (var i = 0; i < pageCount; i++) {
       final pageId = _pageIds[i]!;
       try {
-        await _waitFor(await api.requestQuality(_documentId!, pageId), JobStage.checkingQuality, null);
+        await _waitFor(await api.requestQuality(_documentId!, pageId));
       } on ApiProblem catch (problem) {
         if (problem.status == 503) return const [];
         rethrow;
@@ -150,6 +161,11 @@ class JobRepository {
       return;
     }
     try {
+      final current = await api.getJob(_jobId!);
+      if (!const {'FAILED', 'CANCELLED'}.contains(current.status)) {
+        yield* _follow(current);
+        return;
+      }
       final child = await api.retryJob(_jobId!, idempotencyKey: newIdempotencyKey());
       _jobId = child.id;
       yield* _follow(child);
@@ -164,22 +180,33 @@ class JobRepository {
     if (_jobId != null) await api.cancelJob(_jobId!);
   }
 
-  Future<JobInfo> _waitFor(JobInfo job, JobStage stage, StreamController<JobViewState>? sink) async {
+  Stream<JobInfo> _poll(JobInfo job) async* {
+    final watch = Stopwatch()..start();
     while (!job.finished) {
+      if (watch.elapsed >= const Duration(minutes: 15)) {
+        throw ApiProblem(408, 'POLL_TIMEOUT', 'Chưa nhận được kết quả. Hãy thử lại để kiểm tra tác vụ.');
+      }
       await Future<void>.delayed(pollInterval);
       job = await api.getJob(job.id);
-      sink?.add(JobViewState(stage, progress: job.progress));
+      yield job;
+    }
+  }
+
+  Future<JobInfo> _waitFor(JobInfo job) async {
+    await for (final event in _poll(job)) {
+      job = event;
     }
     return job;
   }
 
   Stream<JobViewState> _follow(JobInfo job) async* {
     final sw = Stopwatch()..start();
-    yield JobViewState(JobStage.processing, progress: job.progress);
-    while (!job.finished) {
-      await Future<void>.delayed(pollInterval);
-      job = await api.getJob(job.id);
-      yield JobViewState(JobStage.processing, progress: job.progress);
+    var progress = 15 + (job.progress.clamp(0, 100) * .75).round();
+    yield JobViewState(JobStage.processing, progress: progress);
+    await for (final event in _poll(job)) {
+      job = event;
+      progress = (15 + (job.progress * .75).round()).clamp(progress, 90);
+      yield JobViewState(JobStage.processing, progress: progress);
     }
     if (job.status == 'CANCELLED') {
       yield const JobViewState(JobStage.cancelled, message: 'Đã hủy.');
@@ -195,14 +222,14 @@ class JobRepository {
     yield const JobViewState(JobStage.exporting, progress: 95);
     var export = await api.createDocxExport(_documentId!, job.revisionId!,
         idempotencyKey: newIdempotencyKey(), allowPartial: job.status == 'PARTIAL');
-    export = await _waitFor(export, JobStage.exporting, null);
+    export = await _waitFor(export);
     if (export.status != 'SUCCEEDED' || export.outputId == null) {
       yield const JobViewState(JobStage.failed, message: 'Không tạo được file Word. Hãy thử lại.');
       return;
     }
     final info = await api.getExport(export.outputId!);
     final bytes = await api.download(info.id);
-    final path = await save('scan-${info.id.substring(0, 8)}.docx', bytes);
+    final path = await save('scan-${info.id}.docx', bytes);
     sw.stop();
     final elapsed = info.elapsedSeconds ?? (sw.elapsedMilliseconds / 1000.0);
     yield JobViewState(JobStage.done, progress: 100, filePath: path, lowConfidence: info.lowConfidence,
@@ -212,6 +239,9 @@ class JobRepository {
 
   /// Export and save the processed document in `format`: docx, md, png, jpg, or pdf (scan image). -> saved path.
   Future<String> exportAs(String format) async {
+    if (!const {'docx', 'md', 'png', 'jpg', 'pdf'}.contains(format)) {
+      throw ArgumentError.value(format, 'format');
+    }
     if (_documentId == null || _revisionId == null) throw StateError('Chưa xử lý xong tài liệu.');
     final isPdf = format == 'pdf';
     final isImg = format == 'png' || format == 'jpg';
@@ -221,15 +251,12 @@ class JobRepository {
         pdfKind: isPdf ? 'image' : null,
         idempotencyKey: newIdempotencyKey(),
         allowPartial: _partial);
-    while (!export.finished) {
-      await Future<void>.delayed(pollInterval);
-      export = await api.getJob(export.id);
-    }
+    export = await _waitFor(export);
     if (export.status != 'SUCCEEDED' || export.outputId == null) {
       throw StateError('Không tạo được file $format. Hãy thử lại.');
     }
     final bytes = await api.download(export.outputId!);
-    return save('scan-${export.outputId!.substring(0, 8)}.$format', bytes);
+    return save('scan-${export.outputId!}.$format', bytes);
   }
 
   /// T098 scan feature: the image PDF of the processed document, saved next to the Word file. -> saved path.

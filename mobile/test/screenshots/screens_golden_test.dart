@@ -9,6 +9,7 @@ import 'package:docscan/crop/crop_pipeline.dart';
 import 'package:docscan/crop/quad.dart';
 import 'package:docscan/jobs/job_repository.dart';
 import 'package:docscan/jobs/job_screen.dart';
+import 'package:docscan/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,9 +30,27 @@ Future<void> loadFonts() async {
   await icons.load();
 }
 
+// The test engine uses square glyphs for custom styles without a font family.
+ThemeData phoneTheme() {
+  final theme = AppTheme.light();
+  ButtonStyle roboto(ButtonStyle style) => style.copyWith(
+    textStyle: WidgetStateProperty.resolveWith(
+      (states) => style.textStyle?.resolve(states)?.copyWith(fontFamily: 'Roboto'),
+    ),
+  );
+  return theme.copyWith(
+    appBarTheme: theme.appBarTheme.copyWith(
+      titleTextStyle: theme.appBarTheme.titleTextStyle!.copyWith(fontFamily: 'Roboto'),
+    ),
+    chipTheme: theme.chipTheme.copyWith(labelStyle: theme.chipTheme.labelStyle!.copyWith(fontFamily: 'Roboto')),
+    filledButtonTheme: FilledButtonThemeData(style: roboto(theme.filledButtonTheme.style!)),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: roboto(theme.outlinedButtonTheme.style!)),
+  );
+}
+
 Widget frame(Widget home) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true, fontFamily: 'Roboto'),
+    theme: phoneTheme(),
     home: home);
 
 JobRepository repo(List<Map<String, dynamic>> states, Duration poll, {List<String> qualityFlags = const []}) =>
@@ -42,7 +61,7 @@ JobRepository repo(List<Map<String, dynamic>> states, Duration poll, {List<Strin
     pollInterval: poll,
     save: (name, bytes) async => '/storage/emulated/0/Documents/$name');
 
-final pages = [PageImage(Uint8List.fromList([1, 2, 3]), 'image/jpeg', 'a.jpg')];
+final pages = [PageImage(flow.pageBytes, 'image/png', 'page.png')];
 
 void phone(WidgetTester tester) {
   tester.view.physicalSize = const Size(1080, 1920);
@@ -56,6 +75,7 @@ void main() {
   testWidgets('01 capture', (tester) async {
     phone(tester);
     await tester.pumpWidget(frame(CaptureScreen(onSubmit: (_, __) {})));
+    await tester.pumpAndSettle();
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/01_capture.png'));
   });
 
@@ -67,6 +87,8 @@ void main() {
     for (var i = 0; i < 30; i++) {
       await tester.pump(const Duration(milliseconds: 1));
     }
+    await tester.runAsync(() => precacheImage(MemoryImage(flow.pageBytes), tester.element(find.byType(JobScreen))));
+    await tester.pump();
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/02_processing.png'));
     await tester.pumpWidget(const SizedBox());          // stop polling before the test ends
     await tester.pump(const Duration(seconds: 1));
@@ -77,6 +99,9 @@ void main() {
     await tester.pumpWidget(frame(JobScreen(
         repository: repo([flow.job(flow.jobId, 'SUCCEEDED', progress: 100, revision: flow.revId)], Duration.zero),
         pages: pages)));
+    await tester.pumpAndSettle();
+    expect(find.text('Hoàn tất xử lý'), findsOneWidget);
+    await tester.runAsync(() => precacheImage(MemoryImage(flow.pageBytes), tester.element(find.byType(JobScreen))));
     await tester.pumpAndSettle();
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/03_done.png'));
   });
@@ -100,6 +125,8 @@ void main() {
         repository: repo([flow.job(flow.jobId, 'SUCCEEDED', progress: 100, revision: flow.revId)], Duration.zero,
             qualityFlags: ['blur', 'glare']),
         pages: pages)));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => precacheImage(MemoryImage(flow.pageBytes), tester.element(find.byType(JobScreen))));
     await tester.pumpAndSettle();
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/05_quality_warning.png'));
   });

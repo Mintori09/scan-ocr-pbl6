@@ -1,341 +1,324 @@
-// FR-010: progress %, elapsed time, cancel/retry, multi-format export (DOCX, MD, PNG, JPG, PDF), BBox & details.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import '../quality/quality_banner.dart';
+import '../api/client.dart';
+import '../library/scan_store.dart';
 import '../theme/app_theme.dart';
+import 'file_actions.dart';
 import 'job_repository.dart';
 import 'low_confidence_view.dart';
+import 'processing_view.dart';
 import 'recognized_details_view.dart';
 
 class JobScreen extends StatefulWidget {
-  /// Pops with [retakeResult] when the user chooses to retake after a quality warning.
-  const JobScreen({super.key, required this.repository, required this.pages});
+  const JobScreen({
+    super.key,
+    required this.repository,
+    required this.pages,
+    this.store,
+    this.saved,
+    this.autoExport = false,
+  });
+
   static const retakeResult = 'retake';
   final JobRepository repository;
   final List<PageImage> pages;
+  final ScanStore? store;
+  final SavedScan? saved;
+  final bool autoExport;
 
   @override
   State<JobScreen> createState() => _JobScreenState();
 }
 
 class _JobScreenState extends State<JobScreen> {
-  JobViewState _state = const JobViewState(JobStage.uploading);
+  late final ScanStore _store = widget.store ?? ScanStore();
+  late final JobRepository _repo = widget.repository;
+  late SavedScan? _saved = widget.saved;
+  late JobViewState _state;
+  late DateTime _created;
   StreamSubscription<JobViewState>? _subscription;
-  Timer? _ticker;
-  final Stopwatch _stopwatch = Stopwatch();
-  double _liveSeconds = 0;
-
-  String? _exportingFormat;
-  final Map<String, String> _savedPaths = {};
-  String? _exportError;
+  final Map<String, String> _files = {};
+  final _clock = Stopwatch();
+  String? _busy;
 
   @override
   void initState() {
     super.initState();
-    _startRun(widget.repository.run(widget.pages));
+    final saved = _saved;
+    if (saved == null) {
+      _start(_repo.run(widget.pages));
+      return;
+    }
+    _repo.resumeExport(saved.documentId, saved.revisionId, partial: saved.isPartial);
+    _state = saved.state;
+    _created = saved.createdAt;
+    _files.addAll(saved.files);
+    if (widget.autoExport) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _export();
+      });
+    }
   }
 
-  void _startRun(Stream<JobViewState> stream) {
-    _stopwatch
+  void _start(Stream<JobViewState> stream) {
+    _created = DateTime.now();
+    _state = const JobViewState(JobStage.uploading);
+    _clock
       ..reset()
       ..start();
-    _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(milliseconds: 200), (_) {
-      if (mounted && _stopwatch.isRunning) {
-        setState(() => _liveSeconds = _stopwatch.elapsedMilliseconds / 1000.0);
-      }
-    });
     _listen(stream);
   }
 
   void _listen(Stream<JobViewState> stream) {
     _subscription?.cancel();
-    _subscription = stream.listen((state) {
-      if (!mounted) return;
-      if (const {JobStage.done, JobStage.failed, JobStage.cancelled}.contains(state.stage)) {
-        _stopwatch.stop();
-        _ticker?.cancel();
-      }
-      setState(() {
-        _state = state;
-        if (state.stage == JobStage.done && state.filePath != null) {
-          _savedPaths['docx'] = state.filePath!;
+    _subscription = stream.listen(
+      (state) {
+        if (!mounted) return;
+        if (const {
+          JobStage.done,
+          JobStage.failed,
+          JobStage.cancelled,
+          JobStage.qualityReview,
+        }.contains(state.stage)) {
+          _clock.stop();
         }
-      });
-    });
+        setState(() {
+          _state = state;
+          if (state.filePath != null) _files['docx'] = state.filePath!;
+        });
+      },
+      onError: (Object error) {
+        _clock.stop();
+        if (mounted) setState(() => _state = JobViewState(JobStage.failed, message: _error(error)));
+      },
+    );
   }
 
-  Future<void> _exportFormat(String format) async {
-    setState(() {
-      _exportingFormat = format;
-      _exportError = null;
-    });
+  String _error(Object error) {
+    if (error is ScanStoreException) return error.message;
+    if (error is FileSystemException) return 'Không ghi được tệp. Hãy kiểm tra dung lượng thiết bị.';
+    if (error is StateError) return error.message;
+    return 'Không thể hoàn tất yêu cầu. Hãy kiểm tra kết nối và thử lại.';
+  }
+
+  void _notice(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _cancel() async {
+    final confirmed = await confirmAction(
+      context,
+      'Dừng nhận diện?',
+      'Kết quả đang xử lý sẽ không được lưu. Ảnh gốc vẫn còn trên máy.',
+      'Dừng xử lý',
+      dismiss: 'Tiếp tục',
+    );
+    if (!confirmed || !mounted || _state.stage != JobStage.processing) return;
     try {
-      final path = await widget.repository.exportAs(format);
-      if (mounted) {
-        setState(() => _savedPaths[format] = path);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Đã lưu $format: $path')),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        setState(() => _exportError = error is StateError ? error.message : 'Không tạo được file $format.');
-      }
-    } finally {
-      if (mounted) setState(() => _exportingFormat = null);
+      await _repo.cancel();
+    } catch (_) {
+      _notice('Chưa hủy được tác vụ. Hãy kiểm tra kết nối.');
     }
+  }
+
+  String get _title =>
+      _saved?.title ?? 'Bản quét ${_created.toLocal().toString().substring(0, 16).replaceAll(':', '-')}';
+
+  Future<void> _save() async {
+    final title = await requestTitle(context, _title);
+    if (title == null || !mounted) return;
+    setState(() => _busy = 'Đang lưu tài liệu');
+    try {
+      final saved = await _store.save(
+        title: title,
+        pages: widget.pages,
+        state: _state,
+        files: Map.of(_files),
+        documentId: _repo.documentId!,
+        revisionId: _repo.revisionId!,
+        createdAt: _created,
+        isPartial: _repo.isPartial,
+      );
+      if (!mounted) return;
+      _saved = saved;
+      _files.addAll(saved.files);
+      _notice('Đã lưu “$title” trên thiết bị.');
+    } catch (error) {
+      _notice(_error(error));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _expired() async {
+    setState(() => _busy = null);
+    final agreed = await confirmAction(
+      context,
+      'Bản xử lý đã hết hạn',
+      'Các tệp đã lưu vẫn mở được. Để tạo định dạng mới, bạn cần gửi lại ảnh gốc đến máy chủ.',
+      'Gửi và xử lý lại',
+    );
+    if (!agreed || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<Object>(
+        builder: (_) => JobScreen(
+          pages: widget.pages,
+          store: _store,
+          repository: JobRepository(api: _repo.api, save: _repo.save),
+        ),
+      ),
+    );
+  }
+
+  Future<String?> _path(String format) async {
+    final existing = _files[format];
+    if (existing != null) return existing;
+    if (DateTime.now().difference(_created) >= const Duration(hours: 24)) {
+      await _expired();
+      return null;
+    }
+    final String path;
+    try {
+      path = await _repo.exportAs(format);
+    } on ApiProblem catch (problem) {
+      if (problem.status != 410 && problem.status != 404) rethrow;
+      if (mounted) await _expired();
+      return null;
+    }
+    final saved = _saved;
+    if (saved != null) {
+      final updated = await _store.addFile(saved.id, format, path);
+      _saved = updated;
+      _files.addAll(updated.files);
+    } else {
+      _files[format] = path;
+    }
+    return _files[format];
+  }
+
+  Future<void> _export() async {
+    final format = await chooseFormat(context, _files.keys);
+    if (!mounted || format == null) return;
+    setState(() => _busy = 'Đang chuẩn bị ${format.toUpperCase()}');
+    var again = false;
+    try {
+      final path = await _path(format);
+      if (!mounted || path == null) return;
+      final name = '$_title.$format';
+      final written = await _store.exportCopy(path, name);
+      if (!mounted || !written) return;
+      setState(() => _busy = null);
+      again = await confirmAction(context, 'Đã lưu tệp', name, 'Xuất bản khác', dismiss: 'Xong');
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _busy = null);
+      again = await confirmAction(context, 'Không thể xuất tệp', _error(error), 'Thử lại');
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+    if (mounted && again) await _export();
   }
 
   @override
   void dispose() {
-    _ticker?.cancel();
     _subscription?.cancel();
+    _clock.stop();
     super.dispose();
   }
 
-  String get _label => switch (_state.stage) {
-        JobStage.uploading => 'Đang tải ảnh lên…',
-        JobStage.checkingQuality => 'Đang kiểm tra chất lượng ảnh…',
-        JobStage.qualityReview => 'Cần bạn xem lại ảnh',
-        JobStage.processing => 'Đang nhận diện & dựng bố cục…',
-        JobStage.exporting => 'Đang tạo file kết quả…',
-        JobStage.done => 'Hoàn tất xử lý',
-        JobStage.failed => 'Xử lý gặp lỗi',
-        JobStage.cancelled => 'Đã hủy',
-      };
-
-  int get _displayPercent => switch (_state.stage) {
-        JobStage.done => 100,
-        JobStage.checkingQuality => 15,
-        JobStage.exporting => 95,
-        _ => _state.progress.clamp(0, 100),
-      };
-
   @override
   Widget build(BuildContext context) {
-    final busy = const {JobStage.uploading, JobStage.checkingQuality, JobStage.processing, JobStage.exporting}
-        .contains(_state.stage);
-    final elapsed = _state.elapsedSeconds ?? _liveSeconds;
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Kết quả & Xuất file')),
-      body: ListView(
-        padding: const EdgeInsets.all(14),
-        children: [
-          if (_state.stage == JobStage.qualityReview) ...[
-            QualityBanner(
-              issues: _state.qualityIssues,
-              onRetake: () => Navigator.of(context).pop(JobScreen.retakeResult),
-              onProceed: () => _listen(widget.repository.proceed()),
-            ),
-            const SizedBox(height: 12),
-          ],
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
+    if (_state.stage != JobStage.done) {
+      return ProcessingView(
+        state: _state,
+        clock: _clock,
+        page: widget.pages.first,
+        cancel: _cancel,
+        retry: () => setState(() => _start(_repo.retry(widget.pages))),
+        retake: () => Navigator.pop(context, JobScreen.retakeResult),
+        proceed: () {
+          _clock.start();
+          _listen(_repo.proceed());
+        },
+      );
+    }
+    return PopScope(
+      canPop: _busy == null,
+      child: Scaffold(
+        appBar: AppBar(title: Text(_saved?.title ?? 'Kết quả', overflow: TextOverflow.ellipsis)),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.check_circle, color: AppTheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Text(_label,
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppTheme.ink)),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: _state.stage == JobStage.failed
-                              ? AppTheme.danger.withValues(alpha: 0.12)
-                              : AppTheme.primarySoft,
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          '$_displayPercent%',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: _state.stage == JobStage.failed ? AppTheme.danger : AppTheme.primary,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: LinearProgressIndicator(
-                      minHeight: 8,
-                      value: busy && const {JobStage.checkingQuality}.contains(_state.stage)
-                          ? null
-                          : _displayPercent / 100.0,
-                      backgroundColor: AppTheme.border,
-                      color: _state.stage == JobStage.failed ? AppTheme.danger : AppTheme.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      const Icon(Icons.timer_outlined, size: 15, color: AppTheme.muted),
-                      const SizedBox(width: 5),
+                      Text('Hoàn tất xử lý', style: Theme.of(context).textTheme.titleMedium),
                       Text(
-                        'Thời gian xử lý: ${elapsed.toStringAsFixed(2)} giây',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: AppTheme.muted,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
+                        '${_state.recognizedLines.length} dòng',
+                        style: const TextStyle(color: AppTheme.muted),
                       ),
-                      if (_state.stage == JobStage.done) ...[
-                        const Spacer(),
-                        Text(
-                          '${_state.recognizedLines.length} dòng',
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.secondary),
-                        ),
-                      ],
                     ],
                   ),
-                  if (_state.message != null) ...[
-                    const SizedBox(height: 10),
-                    Text(_state.message!, style: const TextStyle(color: AppTheme.danger, fontSize: 13.5)),
-                  ],
-                  if (_state.stage == JobStage.processing) ...[
-                    const SizedBox(height: 12),
-                    OutlinedButton(onPressed: widget.repository.cancel, child: const Text('Hủy xử lý')),
-                  ],
-                  if (_state.stage == JobStage.failed || _state.stage == JobStage.cancelled) ...[
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () => _startRun(widget.repository.retry(widget.pages)),
-                      child: const Text('Thử lại'),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          if (_state.stage == JobStage.done) ...[
-            const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text('Lưu trữ & Xuất file',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppTheme.ink)),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Chọn định dạng muốn lưu. Bản ảnh & PDF được làm nét bằng NAFNet M4.',
-                      style: TextStyle(fontSize: 12.5, color: AppTheme.muted),
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _ExportChip(
-                          label: 'Word (.docx)',
-                          icon: Icons.description_outlined,
-                          busy: _exportingFormat == 'docx',
-                          saved: _savedPaths.containsKey('docx'),
-                          onTap: _exportingFormat != null ? null : () => _exportFormat('docx'),
-                        ),
-                        _ExportChip(
-                          label: 'Markdown (.md)',
-                          icon: Icons.code_rounded,
-                          busy: _exportingFormat == 'md',
-                          saved: _savedPaths.containsKey('md'),
-                          onTap: _exportingFormat != null ? null : () => _exportFormat('md'),
-                        ),
-                        _ExportChip(
-                          label: 'Ảnh nét (.png)',
-                          icon: Icons.image_outlined,
-                          busy: _exportingFormat == 'png',
-                          saved: _savedPaths.containsKey('png'),
-                          onTap: _exportingFormat != null ? null : () => _exportFormat('png'),
-                        ),
-                        _ExportChip(
-                          label: 'Ảnh nét (.jpg)',
-                          icon: Icons.photo_outlined,
-                          busy: _exportingFormat == 'jpg',
-                          saved: _savedPaths.containsKey('jpg'),
-                          onTap: _exportingFormat != null ? null : () => _exportFormat('jpg'),
-                        ),
-                        _ExportChip(
-                          label: 'PDF Scan (.pdf)',
-                          icon: Icons.picture_as_pdf_outlined,
-                          busy: _exportingFormat == 'pdf',
-                          saved: _savedPaths.containsKey('pdf'),
-                          onTap: _exportingFormat != null ? null : () => _exportFormat('pdf'),
-                        ),
-                      ],
-                    ),
-                    if (_exportError != null) ...[
-                      const SizedBox(height: 10),
-                      Text(_exportError!, style: const TextStyle(color: AppTheme.danger, fontSize: 13)),
-                    ],
-                    for (final entry in _savedPaths.entries) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        '${entry.key.toUpperCase()}: ${entry.value}',
-                        style: const TextStyle(fontSize: 12, color: AppTheme.muted),
-                      ),
-                    ],
-                    for (final warning in _state.warnings) ...[
-                      const SizedBox(height: 6),
-                      Text(warning, style: const TextStyle(fontSize: 12.5, color: AppTheme.warning)),
-                    ],
-                  ],
                 ),
-              ),
+                const Text(
+                  '100%',
+                  style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.w700),
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
+            if (_state.elapsedSeconds != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text('Thời gian xử lý: ${_state.elapsedSeconds!.toStringAsFixed(2)} giây'),
+              ),
             RecognizedDetailsView(pages: widget.pages, lines: _state.recognizedLines),
             const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: LowConfidenceView(lines: _state.lowConfidence),
-              ),
-            ),
+            for (final warning in _state.warnings)
+              Text(warning, style: const TextStyle(color: AppTheme.warning)),
+            LowConfidenceView(lines: _state.lowConfidence),
           ],
-        ],
+        ),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: _busy != null
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [Text(_busy!), const SizedBox(height: 8), const LinearProgressIndicator()],
+                  )
+                : Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _saved == null ? _save : null,
+                          icon: Icon(_saved == null ? Icons.bookmark_border : Icons.check),
+                          label: Text(_saved == null ? 'Lưu tài liệu' : 'Đã lưu'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _export,
+                          icon: const Icon(Icons.download),
+                          label: const Text('Xuất tệp'),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
       ),
-    );
-  }
-}
-
-class _ExportChip extends StatelessWidget {
-  const _ExportChip({
-    required this.label,
-    required this.icon,
-    required this.busy,
-    required this.saved,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool busy;
-  final bool saved;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return ActionChip(
-      avatar: busy
-          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-          : Icon(saved ? Icons.check_circle_outline : icon,
-              size: 18, color: saved ? AppTheme.primary : AppTheme.ink),
-      label: Text(label),
-      backgroundColor: saved ? AppTheme.primarySoft : AppTheme.surface,
-      side: BorderSide(color: saved ? AppTheme.primary : AppTheme.border),
-      onPressed: onTap,
     );
   }
 }

@@ -64,11 +64,21 @@ def _register_id(identifier, seen, path):
     seen.add(identifier)
 
 
-def _validate_lines(lines, container, seen, path):
+def _validate_source(points, width, height, path):
+    _require(all(0 <= x <= width - 1 and 0 <= y <= height - 1 for x, y in points),
+             path, "point outside the source image")
+    _require(len(set(map(tuple, points))) >= 4, path, "expected at least four distinct points")
+    twice_area = sum(x * ny - y * nx for (x, y), (nx, ny) in zip(points, points[1:] + points[:1]))
+    _require(twice_area != 0, path, "source polygon must have nonzero area")
+
+
+def _validate_lines(lines, container, seen, path, source_size):
     for index, line in enumerate(lines):
         line_path = f"{path}[{index}]"
         _register_id(line["line_id"], seen, f"{line_path}.line_id")
         _geometry(line, container, line_path)
+        if "source_polygon" in line:
+            _validate_source(line["source_polygon"], *source_size, f"{line_path}.source_polygon")
 
 
 def _validate_parents(elements, path):
@@ -85,7 +95,7 @@ def _validate_parents(elements, path):
         complete.update(chain)
 
 
-def _validate_table(element, seen, path):
+def _validate_table(element, seen, path, source_size):
     table = element.get("table")
     _require(table is not None, f"{path}.table", "table element requires a grid")
     rectangles = []
@@ -94,7 +104,7 @@ def _validate_table(element, seen, path):
         cell_path = f"{path}.table.cells[{index}]"
         _register_id(cell["cell_id"], seen, f"{cell_path}.cell_id")
         _geometry(cell, element["bbox"], cell_path)
-        _validate_lines(cell.get("lines", []), cell["bbox"], seen, f"{cell_path}.lines")
+        _validate_lines(cell.get("lines", []), cell["bbox"], seen, f"{cell_path}.lines", source_size)
         row_end, col_end = cell["row"] + cell["rowspan"], cell["col"] + cell["colspan"]
         _require(row_end <= table["rows"] and col_end <= table["cols"], cell_path,
                  "cell span extends outside the table grid")
@@ -134,11 +144,12 @@ def _validate_page(page, seen, path):
                  f"{path}.warnings", "failed page requires a nonempty warning")
     _validate_parents(elements, f"{path}.elements.parent_id")
     container = (0, 0, page["width_px"], page["height_px"])
+    source_size = (page["source_width_px"], page["source_height_px"])
     for index, element in enumerate(elements):
         element_path = f"{path}.elements[{index}]"
         _register_id(element["element_id"], seen, f"{element_path}.element_id")
         _geometry(element, container, element_path)
-        _validate_lines(element.get("lines", []), element["bbox"], seen, f"{element_path}.lines")
+        _validate_lines(element.get("lines", []), element["bbox"], seen, f"{element_path}.lines", source_size)
         caption_for = element.get("attributes", {}).get("caption_for")
         _require(caption_for is None or caption_for in ids, f"{element_path}.attributes.caption_for",
                  "caption must reference an element on the same page")
@@ -146,7 +157,7 @@ def _validate_page(page, seen, path):
             _require(element.get("image_ref") is not None, f"{element_path}.image_ref",
                      "figure requires an image reference")
         if element["kind"] == "table":
-            _validate_table(element, seen, element_path)
+            _validate_table(element, seen, element_path, source_size)
     _validate_transform(page["transform"], f"{path}.transform")
 
 
@@ -186,6 +197,11 @@ def validate_api_semantics(name, value):
                  "must not exceed ci_high when both bounds are numeric")
     elif name == "IR":
         validate_semantics(value)
+    elif name == "Export":
+        for index, line in enumerate(value["diagnostics"].get("recognized_lines", [])):
+            if "source_polygon" in line:
+                _validate_source(line["source_polygon"], line["source_width"], line["source_height"],
+                                 f"Export.diagnostics.recognized_lines[{index}].source_polygon")
 
 
 def main():

@@ -1,18 +1,19 @@
 # docscan — ứng dụng quét tài liệu (F03)
 
-App Flutter của F03 có các chức năng sau:
-- chụp trang, hiện viền trang trực tiếp;
-- tự cắt trang và cho người dùng chỉnh 4 góc;
-- gửi ảnh gốc kèm 4 góc lên máy chủ GPU `/api/v1`;
-- cảnh báo chất lượng ảnh trước khi xử lý;
-- nhận file Word.
+Chụp hoặc chọn một ảnh, chỉnh góc và mép cong rồi chọn **Xử lý**. App gửi ảnh đã chuẩn hướng EXIF, chưa cắt, kèm góc, viền và góc xoay do người dùng chọn tới máy chủ F03. Máy chủ có thể chạy CPU. Chỉ VietOCR đọc chữ.
+
+Trong **Kết quả**, chạm một dòng trong **Văn bản** hoặc **Chi tiết** để xem vùng tương ứng trên **Ảnh gốc**. Trường `bbox` dùng pixel của trang đã nắn. Lớp vẽ dùng `source_polygon` trên ảnh tải lên, chỉ khi kích thước khớp. Nếu máy chủ cũ thiếu ánh xạ, app thông báo và bỏ qua khung tương ứng.
+
+- **Lưu tài liệu** giữ ảnh, dữ liệu dòng, Word và các định dạng đã tạo trong thư mục riêng của app. Vào **Đã lưu** để tìm, mở ngoại tuyến, đổi tên hoặc xóa. Có thể nhấn giữ để xóa bản bị hỏng sau khi xác nhận. Gỡ app sẽ mất dữ liệu riêng.
+- **Xuất tệp** mở trình chọn nơi lưu của Android. Word và Markdown chứa nội dung trích xuất. Ảnh PNG, JPG và PDF scan dùng NAFNet M4. Tệp đã xuất ra ngoài được giữ khi xóa tài liệu trong app.
+- Nếu chưa lưu tài liệu, bản tạm được dọn khi đóng màn kết quả. Khi bản xử lý trên máy chủ hết hạn sau 24 giờ, các bản đã lưu vẫn dùng được. Để tạo định dạng chưa lưu, app hỏi trước khi gửi lại ảnh gốc.
 
 Đặc tả nằm trong `specs/003-scan-to-word/`.
 
 ## Chạy app
 
 ```powershell
-flutter run --dart-define=SCAN_API_BASE=https://<may-chu-gpu>/api/v1
+flutter run --no-pub --dart-define=SCAN_API_BASE=https://<may-chu>/api/v1
 ```
 
 Khi chạy trên emulator Android mà không truyền `SCAN_API_BASE`, app dùng địa chỉ mặc định `http://10.0.2.2:8000/api/v1`.
@@ -20,9 +21,24 @@ Khi chạy trên emulator Android mà không truyền `SCAN_API_BASE`, app dùng
 ## Test
 
 ```powershell
-flutter analyze
-flutter test
+flutter analyze --no-pub
+flutter test --no-pub
 ```
+
+### Kiểm thử với máy chủ thật trên máy phát triển
+
+Chạy F03 trên `127.0.0.1:18749` với thư mục dữ liệu thử riêng. Trong thư mục `mobile`, chạy lệnh sau với một ảnh PNG được phép dùng để kiểm thử. Bài thử đọc ảnh, gọi client thật, tạo năm định dạng, đóng kết nối và mở lại từ thư viện tạm. Không cần thiết bị Android cho bước này.
+
+```powershell
+$env:F03_LOOPBACK_PNG = (Resolve-Path '<anh-thu.png>').Path
+try {
+  flutter test --no-pub test/jobs/loopback_test.dart
+} finally {
+  Remove-Item Env:F03_LOOPBACK_PNG
+}
+```
+
+Kiểm tra riêng trên Android với máy ảnh, trình chọn tệp hệ thống, thao tác hủy, thư mục hết dung lượng và khởi động lại khi mất mạng.
 
 ### Test OpenCV (`test/crop/corner_detector_test.dart`)
 

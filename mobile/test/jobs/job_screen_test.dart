@@ -1,15 +1,25 @@
 // T038: single-page flow. The fake server lives ONLY in this test's HTTP layer (package:http/testing.dart);
 // production code talks to the real /api/v1 server.
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:docscan/api/client.dart';
 import 'package:docscan/jobs/job_repository.dart';
 import 'package:docscan/jobs/job_screen.dart';
+import 'package:docscan/library/scan_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+class TestPicker extends ScanStore {
+  @override
+  Future<bool> exportCopy(String path, String suggestedName) async {
+    expect(path, endsWith('.pdf'));
+    expect(suggestedName, endsWith('.pdf'));
+    return true;
+  }
+}
 
 class MemoryTokens implements TokenStore {
   String? value;
@@ -53,12 +63,12 @@ MockClient fakeServer({required List<Map<String, dynamic>> processStates, requir
           'current_revision_id': null, 'created_at': 'x', 'updated_at': 'x'}, 201);
       case 'POST /documents/$docId/sources':
         expect(request.headers['Idempotency-Key'], isNotNull);
-        return json({'source_ids': ['s'], 'pages': [{'id': pageId, 'page_index': 0, 'width_px': 4, 'height_px': 4,
+        return json({'source_ids': ['s'], 'pages': [{'id': pageId, 'page_index': 0, 'width_px': 960, 'height_px': 1280,
           'original_artifact_id': 'a', 'prepare': {}}], 'warnings': []}, 201);
       case 'PATCH /documents/$docId/pages/$pageId/prepare':
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         prepareBodies?.add(body);
-        return json({'id': pageId, 'page_index': 0, 'width_px': 4, 'height_px': 4, 'original_artifact_id': 'a',
+        return json({'id': pageId, 'page_index': 0, 'width_px': 960, 'height_px': 1280, 'original_artifact_id': 'a',
           'prepare': body}, 200);
       case 'POST /documents/$docId/pages/$pageId/quality':
         if (qualityPostStatus != null) {
@@ -85,7 +95,15 @@ MockClient fakeServer({required List<Map<String, dynamic>> processStates, requir
         return json(job(exportJobId, 'SUCCEEDED', progress: 100, revision: revId, output: exportId), 200);
       case 'GET /exports/$exportId':
         return json({'id': exportId, 'document_id': docId, 'revision_id': revId, 'format': 'docx', 'mode': 'editable',
-          'pdf_kind': null, 'sha256': 'a' * 64, 'warnings': [], 'diagnostics': {'low_confidence_lines': [
+          'pdf_kind': null, 'sha256': 'a' * 64, 'warnings': [], 'diagnostics': {
+            'elapsed_seconds': 12.34,
+            'recognized_lines': [
+              {'page_index': 0, 'line_id': 'p0-e1-l2', 'text': 'Độc lập - Tự do', 'confidence': 0.42,
+                'bbox': [200, 240, 600, 290], 'page_width': 960, 'page_height': 1280,
+                'source_width': 960, 'source_height': 1280,
+                'source_polygon': [[200,240],[600,240],[600,290],[200,290]]}
+            ],
+            'low_confidence_lines': [
             {'page_index': 0, 'line_id': 'p0-e1-l2', 'text': 'Độc lập - Tự do', 'confidence': 0.42}]}}, 200);
       case 'GET /exports/$exportId/download':
         return http.Response.bytes([80, 75, 3, 4], 200);
@@ -95,9 +113,11 @@ MockClient fakeServer({required List<Map<String, dynamic>> processStates, requir
   });
 }
 
+final pageBytes = File('test/fixtures/crop/page_dark_desk.png').readAsBytesSync();
+
 Widget app(JobRepository repository, {List<List<double>>? corners, List<List<List<double>>>? outline}) => MaterialApp(
-    home: JobScreen(repository: repository,
-        pages: [PageImage(Uint8List.fromList([1, 2, 3]), 'image/jpeg', 'a.jpg', corners: corners, outline: outline)]));
+    home: JobScreen(repository: repository, store: TestPicker(),
+        pages: [PageImage(pageBytes, 'image/png', 'page.png', corners: corners, outline: outline)]));
 
 JobRepository repo(MockClient client) => JobRepository(
     api: ScanApi(baseUrl: Uri.parse('https://scan.test/api/v1'), client: client, tokens: MemoryTokens()),
@@ -122,9 +142,18 @@ void main() {
     );
     await tester.pumpWidget(app(repository));
     await tester.pumpAndSettle();
-    expect(find.text('Hoàn tất'), findsOneWidget);
-    expect(find.textContaining('/docs/'), findsOneWidget);
+    expect(find.text('Hoàn tất xử lý'), findsOneWidget);
+    expect(find.text('Lưu tài liệu'), findsOneWidget);
+    expect(find.text('Xuất tệp'), findsOneWidget);
+    expect(find.text('Ảnh gốc'), findsOneWidget);
+    expect(find.textContaining('/docs/'), findsNothing);
+    expect(find.text('100%'), findsOneWidget);
+    expect(find.text('Thời gian xử lý: 12.34 giây'), findsOneWidget);
+    expect(find.text('1 dòng'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Độc lập - Tự do'), 240,
+        scrollable: find.byType(Scrollable).first);
     expect(find.text('Độc lập - Tự do'), findsOneWidget);
+    expect(find.text('Trang 1 · độ tin cậy 42%'), findsOneWidget);
     expect(saved.values.single, [80, 75, 3, 4]);
     expect(seen, containsAllInOrder(['POST /auth/device', 'POST /documents', 'POST /documents/$docId/sources',
       'POST /documents/$docId/pages/$pageId/quality', 'GET /documents/$docId/pages/$pageId/quality',
@@ -138,7 +167,7 @@ void main() {
     await tester.pumpWidget(app(repo(fakeServer(processStates: doneStates, seen: seen)),
         corners: [[1, 1], [3, 1], [3, 3], [1, 3]]));
     await tester.pumpAndSettle();
-    expect(find.text('Hoàn tất'), findsOneWidget);
+    expect(find.text('Hoàn tất xử lý'), findsOneWidget);
     expect(seen, containsAllInOrder(['POST /documents/$docId/sources', 'PATCH /documents/$docId/pages/$pageId/prepare',
       'POST /documents/$docId/pages/$pageId/quality', 'POST /documents/$docId/jobs']));
   });
@@ -155,7 +184,7 @@ void main() {
     await tester.pumpWidget(app(repo(fakeServer(processStates: doneStates, seen: seen, prepareBodies: bodies)),
         corners: [[1, 1], [3, 1], [3, 3], [1, 3]], outline: outline));
     await tester.pumpAndSettle();
-    expect(find.text('Hoàn tất'), findsOneWidget);
+    expect(find.text('Hoàn tất xử lý'), findsOneWidget);
     expect(bodies.single['outline'], outline);
     expect(bodies.single['corners'], [[1, 1], [3, 1], [3, 3], [1, 3]]);
   });
@@ -169,7 +198,7 @@ void main() {
     expect(seen, isNot(contains('POST /documents/$docId/jobs')), reason: 'nothing is processed before the user decides');
     await tester.tap(find.text('Vẫn xử lý'));
     await tester.pumpAndSettle();
-    expect(find.text('Hoàn tất'), findsOneWidget);
+    expect(find.text('Hoàn tất xử lý'), findsOneWidget);
     expect(seen, contains('POST /documents/$docId/jobs'));
   });
 
@@ -180,7 +209,7 @@ void main() {
         onPressed: () async {
           popped = await Navigator.of(context).push(MaterialPageRoute<Object>(builder: (_) => JobScreen(
               repository: repo(fakeServer(processStates: doneStates, seen: seen, qualityFlags: ['dark'])),
-              pages: [PageImage(Uint8List.fromList([1, 2, 3]), 'image/jpeg', 'a.jpg')])));
+              pages: [PageImage(pageBytes, 'image/png', 'page.png')])));
         },
         child: const Text('open')))));
     await tester.tap(find.text('open'));
@@ -195,7 +224,7 @@ void main() {
   testWidgets('server without calibrated thresholds (503): quality check skipped, processing goes on', (tester) async {
     await tester.pumpWidget(app(repo(fakeServer(processStates: doneStates, seen: <String>[], qualityPostStatus: 503))));
     await tester.pumpAndSettle();
-    expect(find.text('Hoàn tất'), findsOneWidget);
+    expect(find.text('Hoàn tất xử lý'), findsOneWidget);
   });
 
   testWidgets('failed job shows Vietnamese message and retry button', (tester) async {
@@ -214,7 +243,7 @@ void main() {
     expect(find.widgetWithText(FilledButton, 'Thử lại'), findsOneWidget);
   });
 
-  testWidgets('T098: "Tải bản scan (PDF)" asks for the image PDF and saves it', (tester) async {
+  testWidgets('T098: "PDF Scan (.pdf)" asks for the image PDF and saves it', (tester) async {
     final seen = <String>[];
     final bodies = <String>[];
     final saved = <String, List<int>>{};
@@ -232,13 +261,21 @@ void main() {
         save: (name, bytes) async { saved[name] = bytes; return '/docs/$name'; });
     await tester.pumpWidget(app(repository));
     await tester.pumpAndSettle();
-    expect(find.text('Hoàn tất'), findsOneWidget);
-    await tester.tap(find.text('Tải bản scan (PDF)'));
+    expect(find.text('Hoàn tất xử lý'), findsOneWidget);
+    await tester.tap(find.text('Xuất tệp'));
+    await tester.pumpAndSettle();
+    for (final format in ['Word (.docx)', 'Markdown (.md)', 'Ảnh PNG (.png)', 'Ảnh JPG (.jpg)', 'PDF Scan (.pdf)']) {
+      expect(find.text(format), findsOneWidget);
+    }
+    await tester.ensureVisible(find.text('PDF Scan (.pdf)'));
+    await tester.tap(find.text('PDF Scan (.pdf)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chọn nơi lưu'));
     await tester.pumpAndSettle();
     final pdf = jsonDecode(bodies.last) as Map<String, dynamic>;
     expect([pdf['format'], pdf['pdf_kind']], ['pdf', 'image']);
     expect(saved.keys.where((name) => name.endsWith('.pdf')), hasLength(1));
-    expect(find.textContaining('Đã lưu bản scan: /docs/'), findsOneWidget);
+    expect(find.text('Đã lưu tệp'), findsOneWidget);
   });
 
   test('problem+json becomes ApiProblem with code', () async {

@@ -52,7 +52,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Ảnh đã cắt'), findsOneWidget);
     expect(find.byKey(const Key('cropped-preview')), findsOneWidget);
-    await tester.tap(find.text('Dùng ảnh này'));
+    await tester.tap(find.text('Xử lý'));
     await tester.pumpAndSettle();
     expect(page!.corners, found.toJson());
     expect(page!.outline, isNull, reason: 'straight edges keep the 4-corner contract');
@@ -98,7 +98,7 @@ void main() {
     await tester.tap(find.text('Cắt theo viền'));
     await tester.pumpAndSettle();
     expect(rectified.single.isStraight, isFalse, reason: 'the preview is cut along the bent edge');
-    await tester.tap(find.text('Dùng ảnh này'));
+    await tester.tap(find.text('Xử lý'));
     await tester.pumpAndSettle();
     final outline = page!.outline!;
     expect(outline, hasLength(4));
