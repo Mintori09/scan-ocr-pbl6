@@ -51,6 +51,26 @@ class PunctuationTests(unittest.TestCase):
         self.assertEqual(text_fix.correct_line('Điện-Từ-Quang 2023 - 2024'), 'Điện-Từ-Quang 2023 - 2024')
 
 
+class RepeatTests(unittest.TestCase):
+    """VietOCR stutter: a phrase read again and again. Vietnamese reduplication and code stay untouched."""
+
+    def test_three_or_more_identical_words_collapse(self):
+        self.assertEqual(text_fix.correct_line('hình thành một một một một trường'), 'hình thành một trường')
+        self.assertEqual(text_fix.correct_line('hoàn toàn toàn toàn'), 'hoàn toàn')
+
+    def test_double_phrase_of_two_or_more_words_collapses(self):
+        self.assertEqual(text_fix.correct_line('Bảng 2: Bảng 2: Bảng danh sách'), 'Bảng 2: Bảng danh sách')
+        self.assertEqual(text_fix.correct_line('chuyên biệt chuyên biệt cho'), 'chuyên biệt cho')
+
+    def test_double_single_word_is_kept_because_vietnamese_reduplicates(self):
+        for text in ('dần dần', 'mãi mãi tốt', 'từng từng bước'):
+            self.assertEqual(text_fix.correct_line(text), text)
+
+    def test_code_numbers_and_one_letter_words_are_untouched(self):
+        for text in ('an() an()', 'x = x = x = 1;', '1 1 1 1', 'cin >> m >> m >> m;', 'a a a'):
+            self.assertEqual(text_fix.correct_line(text), text)
+
+
 class IrTests(unittest.TestCase):
     def page(self, enabled):
         return {'page_id': 'p', 'page_index': 0, 'status': 'ready', 'width': 1000, 'height': 1000,

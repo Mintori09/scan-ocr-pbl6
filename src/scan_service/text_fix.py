@@ -5,6 +5,8 @@ reads an image and never invents words. It only:
     words has the same letters as the phrase once marks are taken off (longer phrases allow a letter or two);
   * upper-cases a marked lower-case letter inside a capital word ("NGọC" -> "NGỌC"), never plain ASCII
     lower case, so acronyms such as "IPAs" and "NVMe" stay;
+  * keeps one copy of a phrase VietOCR read again and again ("một một một một", "Bảng 2: Bảng 2:"); a word
+    doubled once stays because Vietnamese reduplicates ("dần dần"), and code or numbers are never touched;
   * turns "?" around a name into curly quotes (VietOCR's vocabulary has no “ ”) and runs of dashes between
     words into one "-" .
 
@@ -102,7 +104,30 @@ def _punctuation(text: str) -> str:
     return text
 
 
+_CODE = re.compile(r'[(){};=<>\[\]\\/*#&|_]')
+MAX_PHRASE = 4             # longest repeated phrase (in words) that is collapsed
+
+
+def _repeats(text: str) -> str:
+    """One copy of a run of identical word groups: 3+ copies of a word, 2+ copies of a 2..4-word phrase."""
+    words = text.split(' ')
+    for n in range(1, MAX_PHRASE + 1):
+        need = 3 if n == 1 else 2
+        i = 0
+        while i + n <= len(words):
+            unit = words[i:i + n]
+            runs = 1
+            while words[i + runs * n:i + (runs + 1) * n] == unit:
+                runs += 1
+            ok = (runs >= need and not _CODE.search(' '.join(unit)) and any(_WORD.search(w) for w in unit)
+                  and (n > 1 or len(_WORD.findall(unit[0])) and len(unit[0]) >= 2))
+            if ok:
+                del words[i + n:i + runs * n]
+            i += n if ok else 1
+    return ' '.join(words)
+
+
 def correct_line(text: str) -> str:
     """The corrected text of one recognised line (NFC); unchanged when no rule applies."""
     text = unicodedata.normalize('NFC', text or '')
-    return _punctuation(_mixed_case(_phrases(text)))
+    return _repeats(_punctuation(_mixed_case(_phrases(text))))

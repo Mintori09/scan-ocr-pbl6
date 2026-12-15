@@ -18,6 +18,24 @@ from __future__ import annotations
 import numpy as np
 
 from .geometry import _rotation_matrix, rectify
+from .source_geometry import SourceMap
+
+
+def _flatten(image, model, uvdoc, sink, source_size, matrix, rotation, boundaries=None):
+    """Capture the small sampling grid on the same forward pass, never modifying the shared model."""
+    if uvdoc is None:
+        from dewarp import dewarp_uvdoc as uvdoc
+    if sink is None:
+        return uvdoc(image, model=model)
+
+    def capture(tensor):
+        result = model(tensor)
+        grid = result[0][0].detach().cpu().numpy().transpose(1, 2, 0)
+        if np.isfinite(grid).all() and min(grid.shape[:2]) >= 2:
+            sink(SourceMap(source_size, image.shape[1::-1], matrix, rotation, boundaries, grid.copy()))
+        return result
+
+    return uvdoc(image, model=capture)
 
 
 def expand_quad(quad, factor: float, width: int, height: int) -> np.ndarray:
@@ -66,7 +84,7 @@ def _resample(curve: np.ndarray, count: int) -> np.ndarray:
     return np.stack([np.interp(x, seg, curve[:, 0]), np.interp(x, seg, curve[:, 1])], axis=1)
 
 
-def coons_warp(img_bgr: np.ndarray, edges):
+def coons_warp(img_bgr: np.ndarray, edges, *, with_boundaries=False):
     """Map the region inside 4 boundary curves (top tl->tr, right tr->br, bottom br->bl, left bl->tl) onto a
     rectangle with a Coons patch (T091). Output size: the longer of the opposite edges' arc lengths.
 
@@ -89,6 +107,8 @@ def coons_warp(img_bgr: np.ndarray, edges):
     image = cv2.remap(img_bgr, grid[..., 0], grid[..., 1], cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     H = cv2.getPerspectiveTransform(np.float32([p00, p10, p11, p01]),
                                     np.float32([[0, 0], [out_w - 1, 0], [out_w - 1, out_h - 1], [0, out_h - 1]]))
+    if with_boundaries:
+        return image, H.astype(float), (T, B, L, R)
     return image, H.astype(float)
 
 
@@ -103,7 +123,7 @@ def auto_corners(img_bgr: np.ndarray, config: dict | None, info: dict | None = N
     return quad
 
 
-def _prepare_outline(img_bgr, rotation, config, model, uvdoc, edges=None):
+def _prepare_outline(img_bgr, rotation, config, model, uvdoc, edges=None, source_sink=None):
     """T091 path (auto outline); None when it is not trusted (the caller then uses the whole photo).
     T099: `edges` given = the user's outline, used as is (corners_source user)."""
     source, detail = 'user', None
@@ -120,11 +140,11 @@ def _prepare_outline(img_bgr, rotation, config, model, uvdoc, edges=None):
     h, w = img_bgr.shape[:2]
     margin = float(config.get('user_corner_margin', 0.0)) if with_uvdoc else 0.0
     widened = expand_outline(edges, margin, w, h)
-    image, matrix = coons_warp(img_bgr, widened)
+    image, matrix, boundaries = coons_warp(img_bgr, widened, with_boundaries=True)
     if with_uvdoc:
-        if uvdoc is None:
-            from dewarp import dewarp_uvdoc as uvdoc
-        image = uvdoc(image, model=model)
+        image = _flatten(image, model, uvdoc, source_sink, (w, h), matrix, rotation, boundaries)
+    elif source_sink is not None:
+        source_sink(SourceMap((w, h), image.shape[1::-1], matrix, rotation, boundaries))
     image, matrix = _rotate(image, matrix, int(rotation))
     info = {'dewarp': 'uvdoc' if with_uvdoc else 'outline', 'corners_source': source, 'crop': 'outline',
             'margin': margin, 'auto': detail, 'rotation': int(rotation),
@@ -134,26 +154,27 @@ def _prepare_outline(img_bgr, rotation, config, model, uvdoc, edges=None):
 
 
 def prepare_page(img_bgr: np.ndarray, corners, rotation: int, config: dict | None, model=None, _uvdoc=None,
-                 outline=None):
+                 outline=None, *, source_sink=None):
     """Return (image, H_source_to_output, info). `model` is the loaded UVDoc net (required for 'uvdoc').
     `outline` (T099): the user's 4 edges; the page is cut along them instead of the quad of `corners`.
 
+    `source_sink` optionally receives the transient SourceMap. Never include it in logged info.
     `_uvdoc` replaces src/dewarp.dewarp_uvdoc in unit tests only."""
     config = config or {}
     if outline is not None:
-        return _prepare_outline(img_bgr, rotation, config, model, _uvdoc, edges=outline)
+        return _prepare_outline(img_bgr, rotation, config, model, _uvdoc, edges=outline, source_sink=source_sink)
     if config.get('dewarp', 'none') == 'uvdoc' and corners is None and config.get('auto_corners') == 'outline':
-        done = _prepare_outline(img_bgr, rotation, config, model, _uvdoc)
+        done = _prepare_outline(img_bgr, rotation, config, model, _uvdoc, source_sink=source_sink)
         if done is not None:
             return done
     if config.get('dewarp', 'none') != 'uvdoc':
         image, matrix, info = rectify(img_bgr, corners, rotation, auto=corners is None)
+        if source_sink is not None:
+            source_sink(SourceMap(img_bgr.shape[1::-1], image.shape[1::-1], matrix))
         info['dewarp'] = 'none'
         return image, matrix, info
     if model is None:
         raise ValueError('UVDoc model is required when geometry.dewarp is "uvdoc".')
-    if _uvdoc is None:
-        from dewarp import dewarp_uvdoc as _uvdoc
     h, w = img_bgr.shape[:2]
     info = {'dewarp': 'uvdoc', 'corners_source': 'none', 'quad': None}
     source = 'user'
@@ -167,7 +188,7 @@ def prepare_page(img_bgr: np.ndarray, corners, rotation: int, config: dict | Non
         info.update(corners_source=source, margin=margin, quad=widened.round(2).tolist())
     else:
         image, matrix = img_bgr, np.eye(3)
-    image = _uvdoc(image, model=model)
+    image = _flatten(image, model, _uvdoc, source_sink, (w, h), matrix, rotation)
     image, matrix = _rotate(image, matrix, int(rotation))
     info['rotation'] = int(rotation)
     return np.ascontiguousarray(image), matrix / matrix[2, 2], info

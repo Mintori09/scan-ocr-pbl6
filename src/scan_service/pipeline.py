@@ -56,6 +56,10 @@ def recognized_lines(ir: dict) -> list:
                 lines = element.get('lines') or []
             for line in lines:
                 text = line.get('text_corrected') or line.get('text_raw', '')
+                source = {}
+                if line.get('source_polygon'):
+                    source = {'source_polygon': line['source_polygon'],
+                              'source_width': page['source_width_px'], 'source_height': page['source_height_px']}
                 out.append({
                     'page_index': page['page_index'],
                     'line_id': line['line_id'],
@@ -64,6 +68,7 @@ def recognized_lines(ir: dict) -> list:
                     'bbox': line.get('bbox'),
                     'page_width': pw,
                     'page_height': ph,
+                    **source,
                 })
     return out
 
@@ -394,31 +399,35 @@ class Processor:
                   'grids': [[t['rows'], t['cols']] for t in kept], 'ms': round((time.perf_counter() - started) * 1000, 1)}
         return [table_adapter.public(t) for t in kept], record
 
-    def prepare_geometry(self, source, prepare):
+    def prepare_geometry(self, source, prepare, *, source_sink=None):
         """Perspective (+ UVDoc when the profile says so) and rotation, before the canonical resize."""
         from .adapters.dewarp import prepare_page
         config = self.geometry_config()
         model = self.dewarp_model() if config.get('dewarp') == 'uvdoc' else None
         return prepare_page(source, prepare.get('corners'), prepare.get('rotation', 0), config, model,
-                            outline=prepare.get('outline'))
+                            outline=prepare.get('outline'), source_sink=source_sink)
 
     @staticmethod
     def geometry_warnings(info):
         """UVDoc's grid and the Coons outline warp (T091) are not homographies: the page->original matrix is approximate."""
         return ['geometry_dewarp_nonlinear'] if info.get('dewarp') in ('uvdoc', 'outline') else []
 
-    def rectified(self, page):
+    def rectified(self, page, *, source_sink=None):
         """Decode the original and apply the stored corners/rotation (auto corners when none) at canonical size."""
         original = self.store.get_artifact(page['original_artifact_id'])
         prepare = dict(page['prepare_json'] or {})
         source = decode_image(self.store.read_artifact(original['id']))
-        image, matrix, info = self.prepare_geometry(source, prepare)
+        maps = []
+        image, matrix, info = self.prepare_geometry(source, prepare, source_sink=maps.append if source_sink else None)
+        scale = 1.0
         long_side = int(self.profile.get('canonical_long_side') or 0)
         if long_side and max(image.shape[:2]) > long_side:
             import cv2
             scale = long_side / max(image.shape[:2])
             image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
             matrix = np.diag([scale, scale, 1.0]) @ matrix
+        if maps:
+            source_sink((maps[0], scale))
         return original, prepare, image, matrix, info
 
     def orient(self, image, matrix, prepare):
@@ -492,7 +501,8 @@ class Processor:
         page_warnings = []
         # geometry (+ orientation, T047: before enhance)
         started = time.perf_counter()
-        original, prepare, rectified, matrix, info = self.rectified(page)
+        source_maps = []
+        original, prepare, rectified, matrix, info = self.rectified(page, source_sink=source_maps.append)
         rectified, matrix, oriented = self.orient(rectified, matrix, prepare)
         page_warnings += self.geometry_warnings(info)
         prepare['geometry'] = {key: info[key] for key in ('dewarp', 'corners_source', 'margin', 'crop') if key in info}
@@ -576,6 +586,10 @@ class Processor:
             tables, layout_record = self.find_page_tables(table_image, lines)
             found = self.find_page_layout(table_image, lines, polys, tables)
         page_warnings += [f'layout_table_rejected:{reason}' for reason in layout_record.get('rejected', [])]
+        # Project final boxes after table cells have split lines. Never persist the UVDoc sampling grid.
+        if source_maps and rectified.shape[:2] == enhanced.shape[:2]:
+            mapping, scale = source_maps[0]
+            lines = [{**line, **mapping.fields(line['bbox'], matrix, scale)} for line in lines]
         figures = []
         for figure in found['figures']:
             art = self._save(doc_id, 'figure', figure['crop'])

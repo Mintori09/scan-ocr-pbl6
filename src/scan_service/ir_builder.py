@@ -66,7 +66,9 @@ def _ir_lines(group, prefix, warnings, low_confidence_threshold):
     out, flagged = [], False
     for index, line in enumerate(group, start=1):
         line_id = f'{prefix}-l{index}'
-        out.append({'line_id': line_id, 'bbox': line['bbox'], 'text_raw': line['text'], 'confidence': line['confidence']})
+        source = {'source_polygon': line['source_polygon']} if line.get('source_polygon') else {}
+        out.append({'line_id': line_id, 'bbox': line['bbox'], 'text_raw': line['text'],
+                    'confidence': line['confidence'], **source})
         if (low_confidence_threshold is not None and line['confidence'] is not None
                 and line['confidence'] < low_confidence_threshold):
             warnings.append(f'low_confidence:{line_id}')
@@ -165,7 +167,8 @@ def build_page(result: dict, low_confidence_threshold=None) -> dict:
     if result['status'] != 'failed':
         lines = [{'bbox': _clip_box(l['bbox'], width, height), 'text': nfc(l['text']).strip(),
                   'confidence': None if l.get('confidence') is None else float(min(1.0, max(0.0, l['confidence']))),
-                  'cell': l.get('cell'), 'height': l.get('height'), 'axis': l.get('axis')}
+                  'cell': l.get('cell'), 'height': l.get('height'), 'axis': l.get('axis'),
+                  'source_polygon': l.get('source_polygon')}
                  for l in result.get('lines', [])]
         lines = [l for l in lines if l['text']]
         tables = result.get('tables') or []

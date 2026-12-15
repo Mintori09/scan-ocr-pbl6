@@ -31,7 +31,7 @@ F03_TESTS = ('f03.test_model_lock', 'f03.test_store', 'f03.test_auth', 'f03.test
              'f03.test_line_straighten', 'f03.test_structure', 'f03.test_text_fix',
              'f03.test_scan_pdf', 'f03.test_user_outline', 'f03.test_paragraph_style', 'f03.test_code_block',
              'f03.test_paragraph_spacing', 'f03.test_code_block_o3', 'f03.test_code_block_o4',
-             'f03.test_multiformat_export')
+             'f03.test_multiformat_export', 'f03.test_source_geometry', 'f03.test_source_polygon_export')
 CORE_MIN_COVERAGE = 80.0
 REPORT_DIR = ROOT / 'outputs/f03'
 ENV = {**os.environ, 'PYTHONUTF8': '1', 'PYTHONDONTWRITEBYTECODE': '1'}
