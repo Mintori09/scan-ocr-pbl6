@@ -7,19 +7,26 @@ import '../crop/crop_editor_screen.dart';
 import '../crop/crop_pipeline.dart';
 import '../documents/document_screen.dart';
 import '../jobs/job_repository.dart';
+import '../jobs/pending_job.dart';
 import '../library/library_screen.dart';
 import '../library/scan_store.dart';
 import '../theme/app_theme.dart';
 import 'live_capture_screen.dart';
 
 typedef OpenJob = FutureOr<void> Function(BuildContext context, List<PageImage> pages);
+typedef ResumeJob = FutureOr<void> Function(BuildContext context, PendingJob job);
 
 class CaptureScreen extends StatefulWidget {
-  const CaptureScreen({super.key, required this.onSubmit, this.store, this.onOpenSaved, ImagePicker? picker})
+  const CaptureScreen({super.key, required this.onSubmit, this.store, this.onOpenSaved, this.pending, this.onResume,
+      ImagePicker? picker})
     : _picker = picker;
   final OpenJob onSubmit;
   final ScanStore? store;
   final OpenSaved? onOpenSaved;
+
+  /// The document left in processing when the app stopped (T068); offered on the home screen.
+  final PendingStore? pending;
+  final ResumeJob? onResume;
   final ImagePicker? _picker;
 
   @override
@@ -30,6 +37,37 @@ class _CaptureScreenState extends State<CaptureScreen> {
   bool _library = false;
   bool _busy = false;
   int _version = 0;
+  PendingJob? _pendingJob;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPending();
+  }
+
+  Future<void> _loading = Future.value();
+  Future<void> _loadPending() => _loading = _loading.then((_) async {
+    final job = await widget.pending?.load();
+    if (mounted) setState(() => _pendingJob = job);
+  });
+
+  Future<void> _resume() async {
+    final job = _pendingJob;
+    if (job == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onResume?.call(context, job);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      await _loadPending();
+    }
+  }
+
+  Future<void> _dropPending() async {
+    await _loading;                                 // a load still reading the pages must not race the delete
+    await widget.pending?.clear();
+    if (mounted) setState(() => _pendingJob = null);
+  }
 
   Future<PageImage?> _gallery() async {
     final file = await (widget._picker ?? ImagePicker()).pickImage(source: ImageSource.gallery);
@@ -72,6 +110,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
         ),
       );
       if (mounted && pages != null && pages.isNotEmpty) await widget.onSubmit(context, pages);
+      await _loadPending();
     } on Exception {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -107,7 +146,16 @@ class _CaptureScreenState extends State<CaptureScreen> {
       onOpenSaved: widget.onOpenSaved,
       onScan: () => _capture(true),
       onShowAll: () => setState(() => _library = true),
-      homeHeader: _library ? null : _ScanHeader(capture: _busy ? null : _capture),
+      homeHeader: _library
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_pendingJob != null)
+                  _PendingBanner(pages: _pendingJob!.pages.length, resume: _busy ? null : _resume, drop: _dropPending),
+                _ScanHeader(capture: _busy ? null : _capture),
+              ],
+            ),
     ),
     bottomNavigationBar: NavigationBar(
       selectedIndex: _library ? 1 : 0,
@@ -118,6 +166,42 @@ class _CaptureScreenState extends State<CaptureScreen> {
         NavigationDestination(icon: Icon(Icons.center_focus_strong), label: 'Quét'),
         NavigationDestination(icon: Icon(Icons.folder_outlined), label: 'Đã lưu'),
       ],
+    ),
+  );
+}
+
+class _PendingBanner extends StatelessWidget {
+  const _PendingBanner({required this.pages, required this.resume, required this.drop});
+  final int pages;
+  final VoidCallback? resume;
+  final VoidCallback drop;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.pending_actions, color: AppTheme.primary),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Có tài liệu $pages trang đang xử lý dở.')),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            children: [
+              TextButton(onPressed: drop, child: const Text('Bỏ')),
+              FilledButton(onPressed: resume, child: const Text('Tiếp tục xử lý')),
+            ],
+          ),
+        ],
+      ),
     ),
   );
 }

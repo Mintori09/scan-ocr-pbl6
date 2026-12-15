@@ -9,6 +9,7 @@ import 'api/client.dart';
 import 'capture/capture_screen.dart';
 import 'jobs/job_repository.dart';
 import 'jobs/job_screen.dart';
+import 'jobs/pending_job.dart';
 import 'library/scan_store.dart';
 import 'theme/app_theme.dart';
 
@@ -32,6 +33,7 @@ class DocScanApp extends StatelessWidget {
     List<PageImage> pages, {
     SavedScan? saved,
     bool export = false,
+    PendingJob? resume,
   }) async {
     Directory? session;
     var closed = false;
@@ -45,19 +47,36 @@ class DocScanApp extends StatelessWidget {
       return file.path;
     }
 
+    // A new or resumed document is kept on disk until it is processed, cancelled or retaken (T068).
+    var pending = saved == null ? PendingStore() : null;
     try {
-      await Navigator.of(context).push<Object>(
+      if (pending != null && resume == null) await pending.start(pages);
+    } on FileSystemException {
+      pending = null;                               // no room to keep it: process without resume support
+    }
+    if (!context.mounted) return;
+    final repository = JobRepository(api: api, save: stage,
+        checkpoint: pending?.update);
+    if (resume != null) repository.restore(resume.snapshot);
+    Object? result;
+    try {
+      result = await Navigator.of(context).push<Object>(
         MaterialPageRoute(
           builder: (_) => JobScreen(
-            repository: JobRepository(api: api, save: stage),
+            repository: repository,
             pages: pages,
             store: store,
             saved: saved,
             autoExport: export,
+            resume: resume != null,
           ),
         ),
       );
     } finally {
+      if (pending != null &&
+          (repository.revisionId != null || repository.cancelled || result == JobScreen.retakeResult)) {
+        await pending.clear();
+      }
       closed = true;
       final directory = session;
       if (directory != null && await directory.exists()) {
@@ -78,6 +97,8 @@ class DocScanApp extends StatelessWidget {
         onSubmit: (context, pages) => _open(context, store, pages),
         onOpenSaved: (context, scan, export) =>
             _open(context, store, scan.pages, saved: scan, export: export),
+        pending: PendingStore(),
+        onResume: (context, job) => _open(context, store, job.pages, resume: job),
       ),
     );
   }

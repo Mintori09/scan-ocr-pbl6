@@ -57,10 +57,46 @@ typedef SaveFile = Future<String> Function(String name, List<int> bytes);
 const _networkMessage = 'Mất kết nối tới máy chủ. Ảnh vẫn được giữ trên máy; hãy bấm "Thử lại".';
 
 class JobRepository {
-  JobRepository({required this.api, required this.save, this.pollInterval = const Duration(seconds: 1)});
+  JobRepository({required this.api, required this.save, this.pollInterval = const Duration(seconds: 1), this.checkpoint});
   final ScanApi api;
   final SaveFile save;
   final Duration pollInterval;
+
+  /// Called with [snapshot] whenever the request state changes, so it can be written to disk (T068).
+  final void Function(Map<String, Object?> snapshot)? checkpoint;
+  bool _cancelled = false;
+  bool get cancelled => _cancelled;
+
+  Map<String, Object?> snapshot() => {
+    'documentId': _documentId,
+    'jobId': _jobId,
+    'jobKey': _jobKey,
+    'revisionId': _revisionId,
+    'qualityChecked': _qualityChecked,
+    'pageKeys': {for (final e in _pageKeys.entries) '${e.key}': e.value},
+    'pageIds': {for (final e in _pageIds.entries) '${e.key}': e.value},
+    'uploaded': _uploaded.toList(),
+    'prepared': _prepared.toList(),
+  };
+
+  /// Continue from a [snapshot] written before the app stopped; then call [retry].
+  void restore(Map<String, Object?> s) {
+    _documentId = s['documentId'] as String?;
+    _jobId = s['jobId'] as String?;
+    _jobKey = s['jobKey'] as String?;
+    _revisionId = s['revisionId'] as String?;
+    _qualityChecked = s['qualityChecked'] as bool? ?? false;
+    for (final e in ((s['pageKeys'] as Map?) ?? const {}).entries) {
+      _pageKeys[int.parse(e.key as String)] = e.value as String;
+    }
+    for (final e in ((s['pageIds'] as Map?) ?? const {}).entries) {
+      _pageIds[int.parse(e.key as String)] = e.value as String;
+    }
+    _uploaded.addAll([for (final i in (s['uploaded'] as List?) ?? const []) i as int]);
+    _prepared.addAll([for (final i in (s['prepared'] as List?) ?? const []) i as int]);
+  }
+
+  void _save() => checkpoint?.call(snapshot());
 
   String? _documentId;
   String? _jobId;
@@ -86,14 +122,19 @@ class JobRepository {
   Stream<JobViewState> run(List<PageImage> pages, {String title = 'Bản quét'}) async* {
     try {
       yield const JobViewState(JobStage.uploading);
-      _documentId ??= await api.createDocument(title);
+      if (_documentId == null) {
+        _documentId = await api.createDocument(title);
+        _save();
+      }
       for (var i = 0; i < pages.length; i++) {
         if (_uploaded.contains(i)) continue;
         final page = pages[i];
-        final ids = await api.uploadPage(_documentId!, page.bytes, page.name, page.mime,
-            idempotencyKey: _pageKeys.putIfAbsent(i, newIdempotencyKey));
+        final key = _pageKeys.putIfAbsent(i, newIdempotencyKey);
+        _save();                                    // the key is on disk before the request leaves
+        final ids = await api.uploadPage(_documentId!, page.bytes, page.name, page.mime, idempotencyKey: key);
         _pageIds[i] = ids.single;
         _uploaded.add(i);
+        _save();
         yield JobViewState(JobStage.uploading, progress: (10 * (i + 1) / pages.length).round());
       }
       for (var i = 0; i < pages.length; i++) {
@@ -101,11 +142,13 @@ class JobRepository {
         if (_prepared.contains(i) || (page.corners == null && page.rotation == 0)) continue;
         await api.setPrepare(_documentId!, _pageIds[i]!, corners: page.corners, outline: page.outline, rotation: page.rotation);
         _prepared.add(i);
+        _save();
       }
       if (!_qualityChecked) {
         yield const JobViewState(JobStage.checkingQuality, progress: 15);
         final issues = await _checkQuality(pages.length);
         _qualityChecked = true;
+        _save();
         if (issues.isNotEmpty) {
           yield JobViewState(JobStage.qualityReview, progress: 15, qualityIssues: issues);
           return;                                   // wait for proceed() or a retake
@@ -135,8 +178,13 @@ class JobRepository {
   }
 
   Stream<JobViewState> _process() async* {
-    final job = await api.createJob(_documentId!, idempotencyKey: _jobKey ??= newIdempotencyKey());
+    if (_jobKey == null) {
+      _jobKey = newIdempotencyKey();
+      _save();
+    }
+    final job = await api.createJob(_documentId!, idempotencyKey: _jobKey!);
     _jobId = job.id;
+    _save();
     yield* _follow(job);
   }
 
@@ -177,6 +225,7 @@ class JobRepository {
       }
       final child = await api.retryJob(_jobId!, idempotencyKey: newIdempotencyKey());
       _jobId = child.id;
+      _save();
       await for (final state in _follow(child)) {
         yield state;
       }
@@ -188,6 +237,7 @@ class JobRepository {
   }
 
   Future<void> cancel() async {
+    _cancelled = true;
     if (_jobId != null) await api.cancelJob(_jobId!);
   }
 
@@ -230,6 +280,7 @@ class JobRepository {
     }
     _revisionId = job.revisionId;
     _partial = job.status == 'PARTIAL';
+    _save();
     yield const JobViewState(JobStage.exporting, progress: 95);
     var export = await api.createDocxExport(_documentId!, job.revisionId!,
         idempotencyKey: newIdempotencyKey(), allowPartial: job.status == 'PARTIAL');

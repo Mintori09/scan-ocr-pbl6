@@ -20,6 +20,7 @@ class JobScreen extends StatefulWidget {
     this.store,
     this.saved,
     this.autoExport = false,
+    this.resume = false,
   });
 
   static const retakeResult = 'retake';
@@ -28,6 +29,9 @@ class JobScreen extends StatefulWidget {
   final ScanStore? store;
   final SavedScan? saved;
   final bool autoExport;
+
+  /// Go on with a document restored after a restart (T068): unsent pages are sent, a started job is followed.
+  final bool resume;
 
   @override
   State<JobScreen> createState() => _JobScreenState();
@@ -49,7 +53,7 @@ class _JobScreenState extends State<JobScreen> {
     super.initState();
     final saved = _saved;
     if (saved == null) {
-      _start(_repo.run(widget.pages));
+      _start(widget.resume ? _repo.retry(widget.pages) : _repo.run(widget.pages));
       return;
     }
     _repo.resumeExport(saved.documentId, saved.revisionId, partial: saved.isPartial);
