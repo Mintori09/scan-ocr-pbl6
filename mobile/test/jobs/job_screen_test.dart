@@ -243,7 +243,7 @@ void main() {
     expect(find.widgetWithText(FilledButton, 'Thử lại'), findsOneWidget);
   });
 
-  testWidgets('T098: "PDF Scan (.pdf)" asks for the image PDF and saves it', (tester) async {
+  testWidgets('US4: "PDF tìm kiếm được (.pdf)" asks for the searchable PDF and saves it', (tester) async {
     final seen = <String>[];
     final bodies = <String>[];
     final saved = <String, List<int>>{};
@@ -264,16 +264,16 @@ void main() {
     expect(find.text('Hoàn tất xử lý'), findsOneWidget);
     await tester.tap(find.text('Xuất tệp'));
     await tester.pumpAndSettle();
-    for (final format in ['Word (.docx)', 'Markdown (.md)', 'Ảnh PNG (.png)', 'Ảnh JPG (.jpg)', 'PDF Scan (.pdf)']) {
+    for (final format in ['Word (.docx)', 'Markdown (.md)', 'Ảnh PNG (.png)', 'Ảnh JPG (.jpg)', 'PDF tìm kiếm được (.pdf)']) {
       expect(find.text(format), findsOneWidget);
     }
-    await tester.ensureVisible(find.text('PDF Scan (.pdf)'));
-    await tester.tap(find.text('PDF Scan (.pdf)'));
+    await tester.ensureVisible(find.text('PDF tìm kiếm được (.pdf)'));
+    await tester.tap(find.text('PDF tìm kiếm được (.pdf)'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Chọn nơi lưu'));
     await tester.pumpAndSettle();
     final pdf = jsonDecode(bodies.last) as Map<String, dynamic>;
-    expect([pdf['format'], pdf['pdf_kind']], ['pdf', 'image']);
+    expect([pdf['format'], pdf['pdf_kind']], ['pdf', 'searchable']);
     expect(saved.keys.where((name) => name.endsWith('.pdf')), hasLength(1));
     expect(find.text('Đã lưu tệp'), findsOneWidget);
   });

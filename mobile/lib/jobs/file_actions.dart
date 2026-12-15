@@ -6,7 +6,7 @@ const _formats = {
   'md': ('Markdown (.md)', 'Văn bản có cấu trúc', Icons.code),
   'png': ('Ảnh PNG (.png)', 'Ảnh không mất dữ liệu', Icons.image_outlined),
   'jpg': ('Ảnh JPG (.jpg)', 'Ảnh dung lượng nhỏ', Icons.photo_outlined),
-  'pdf': ('PDF Scan (.pdf)', 'Giữ bố cục trang', Icons.picture_as_pdf_outlined),
+  'pdf': ('PDF tìm kiếm được (.pdf)', 'Ảnh trang kèm lớp chữ để tìm và sao chép', Icons.picture_as_pdf_outlined),
 };
 
 Future<String?> chooseFormat(BuildContext context, Iterable<String> local) {
@@ -42,7 +42,7 @@ Future<String?> chooseFormat(BuildContext context, Iterable<String> local) {
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   child: Text(
                     const {'pdf', 'png', 'jpg'}.contains(selected)
-                        ? 'Ảnh được làm nét bằng NAFNet M4. Ảnh gốc được giữ riêng.'
+                        ? 'Ảnh được làm nét bằng NAFNet M4. Ảnh gốc được giữ riêng.${selected == 'pdf' ? ' Chữ do VietOCR đọc có thể sai nên tìm kiếm chưa tuyệt đối.' : ''}'
                         : 'Nội dung trích xuất bằng VietOCR.',
                   ),
                 ),

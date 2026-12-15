@@ -277,7 +277,7 @@ class ScanApi {
       bool allowPartial = false}) => createExport(documentId, revisionId, format: 'docx', mode: 'editable',
       pdfKind: null, idempotencyKey: idempotencyKey, allowPartial: allowPartial);
 
-  /// T098 scan feature: image PDF of the flattened pages after the server's scan enhancement (not searchable).
+  /// Image PDF of the flattened pages after the server's scan enhancement (raster only; the app exports searchable PDFs).
   Future<JobInfo> createScanPdfExport(String documentId, String revisionId, {required String idempotencyKey,
       bool allowPartial = false}) => createExport(documentId, revisionId, format: 'pdf', mode: 'editable',
       pdfKind: 'image', idempotencyKey: idempotencyKey, allowPartial: allowPartial);

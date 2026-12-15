@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../crop/crop_editor_screen.dart';
 import '../crop/crop_pipeline.dart';
+import '../documents/document_screen.dart';
 import '../jobs/job_repository.dart';
 import '../library/library_screen.dart';
 import '../library/scan_store.dart';
@@ -43,21 +44,34 @@ class _CaptureScreenState extends State<CaptureScreen> {
     );
   }
 
+  /// One page from the camera (falling back to the gallery on request) or straight from the gallery; null if cancelled.
+  Future<PageImage?> _pick(bool camera, int pageNumber) async {
+    var gallery = !camera;
+    PageImage? page;
+    if (camera) {
+      page = await Navigator.of(context).push<PageImage>(
+        MaterialPageRoute(
+          builder: (_) => LiveCaptureScreen(pageNumber: pageNumber, onGallery: () => gallery = true),
+        ),
+      );
+    }
+    if (mounted && gallery) page = await _gallery();
+    return page;
+  }
+
   Future<void> _capture(bool camera) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      var gallery = !camera;
-      PageImage? page;
-      if (camera) {
-        page = await Navigator.of(context).push<PageImage>(
-          MaterialPageRoute(
-            builder: (_) => LiveCaptureScreen(pageNumber: 1, onGallery: () => gallery = true),
-          ),
-        );
-      }
-      if (mounted && gallery) page = await _gallery();
-      if (mounted && page != null) await widget.onSubmit(context, [page]);
+      final first = await _pick(camera, 1);
+      if (!mounted || first == null) return;
+      var count = 1;
+      final pages = await Navigator.of(context).push<List<PageImage>>(
+        MaterialPageRoute(
+          builder: (_) => DocumentScreen(pages: [first], addPage: (camera) => _pick(camera, ++count)),
+        ),
+      );
+      if (mounted && pages != null && pages.isNotEmpty) await widget.onSubmit(context, pages);
     } on Exception {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

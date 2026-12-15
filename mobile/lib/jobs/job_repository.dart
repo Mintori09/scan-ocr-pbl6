@@ -237,7 +237,7 @@ class JobRepository {
         warnings: [...job.warnings, ...info.warnings]);
   }
 
-  /// Export and save the processed document in `format`: docx, md, png, jpg, or pdf (scan image). -> saved path.
+  /// Export and save the processed document in `format`: docx, md, png, jpg, or pdf (the scanned pages with an invisible text layer, US4). -> saved path.
   Future<String> exportAs(String format) async {
     if (!const {'docx', 'md', 'png', 'jpg', 'pdf'}.contains(format)) {
       throw ArgumentError.value(format, 'format');
@@ -248,7 +248,7 @@ class JobRepository {
     var export = await api.createExport(_documentId!, _revisionId!,
         format: format,
         mode: isImg ? 'high_fidelity' : 'editable',
-        pdfKind: isPdf ? 'image' : null,
+        pdfKind: isPdf ? 'searchable' : null,
         idempotencyKey: newIdempotencyKey(),
         allowPartial: _partial);
     export = await _waitFor(export);
@@ -259,6 +259,6 @@ class JobRepository {
     return save('scan-${export.outputId!}.$format', bytes);
   }
 
-  /// T098 scan feature: the image PDF of the processed document, saved next to the Word file. -> saved path.
+  /// The searchable PDF of the processed document, saved next to the Word file. -> saved path.
   Future<String> scanPdf() => exportAs('pdf');
 }
