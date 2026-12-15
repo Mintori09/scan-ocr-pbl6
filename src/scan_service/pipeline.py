@@ -706,12 +706,15 @@ class Processor:
         return {'status': 'SUCCEEDED', 'output_id': export['id'], 'revision_id': revision['id'], 'warnings': warnings}
 
     def export_image_pdf(self, job, spec):
-        """T098 scan feature: image PDF of the flattened pages after the scan enhancement (pdf_kind=image)."""
+        """T098 scan feature: PDF of the flattened pages after the scan enhancement. pdf_kind=image is raster only;
+        pdf_kind=searchable (US4) adds the invisible text layer."""
         from .export.image_pdf import write_image_pdf
+        from .export.pdf_writer import write_searchable_pdf
+        searchable = spec.get('pdf_kind') == 'searchable'
         revision = self.store.get_revision(spec['revision_id'])
         started = time.perf_counter()
         run, mode = self.scan_enhancer()
-        data, info = write_image_pdf(revision['ir'], self.store.read_artifact, run)
+        data, info = (write_searchable_pdf if searchable else write_image_pdf)(revision['ir'], self.store.read_artifact, run)
         art = self.store.put_artifact(job['document_id'], 'export', data, PDF_MIME, None, None)
         failed = [p['page_index'] + 1 for p in revision['ir']['pages'] if p['status'] == 'failed']
         warnings = [f'Trang lỗi in từ ảnh gốc: {", ".join(map(str, failed))}'] if failed else []
@@ -719,7 +722,7 @@ class Processor:
         profile_id = enhance_adapter.profile_for(mode)
         export = self.store.create_export(job['document_id'], revision['id'], job['id'], art['id'], spec['format'],
                                           spec['mode'], spec.get('pdf_kind'),
-                                          {'warnings': warnings, 'writer': 'image_pdf.v1', 'scan_enhance': mode,
+                                          {'warnings': warnings, 'writer': 'pdf_writer.v1' if searchable else 'image_pdf.v1', 'scan_enhance': mode,
                                            'model_sha': self.locked[profile_id]['sha256'] if profile_id else None,
                                            'low_confidence_lines': low_confidence_lines(revision['ir']),
                                            'recognized_lines': recognized_lines(revision['ir']),

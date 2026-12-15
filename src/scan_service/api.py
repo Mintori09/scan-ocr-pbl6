@@ -153,7 +153,7 @@ def sniff_image(data: bytes, settings: Settings):
 
 
 def export_problem(fmt: str, mode: str, pdf_kind: str | None) -> str | None:
-    """None when the export can be made: docx, md, png, jpg, or image pdf (T098). -> message."""
+    """None when the export can be made: docx, md, png, jpg, or pdf (image T098, searchable US4). -> message."""
     if fmt in ('docx', 'md'):
         if pdf_kind is not None:
             return 'pdf_kind chỉ dùng cho format pdf.'
@@ -167,11 +167,11 @@ def export_problem(fmt: str, mode: str, pdf_kind: str | None) -> str | None:
             return f'mode không hỗ trợ: {mode}'
         return None
     if fmt == 'pdf':
-        if pdf_kind == 'image':
+        if pdf_kind in ('image', 'searchable'):
             return None
         if pdf_kind is None:
-            return 'PDF cần pdf_kind (hiện có: image).'
-        return 'Chỉ có PDF ảnh (pdf_kind=image); PDF tìm kiếm được ở US4.'
+            return 'PDF cần pdf_kind (image hoặc searchable).'
+        return f'pdf_kind không hỗ trợ: {pdf_kind}'
     return f'format không hỗ trợ: {fmt}'
 
 

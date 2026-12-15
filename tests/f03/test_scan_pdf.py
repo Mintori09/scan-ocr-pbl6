@@ -85,8 +85,8 @@ class ExportRequestTests(unittest.TestCase):
         self.assertIsNone(export_problem('pdf', 'editable', 'image'))
         self.assertIsNone(export_problem('pdf', 'high_fidelity', 'image'))
 
-    def test_searchable_pdf_and_mismatched_kinds_are_refused(self):
-        self.assertIn('US4', export_problem('pdf', 'editable', 'searchable'))
+    def test_unknown_and_mismatched_pdf_kinds_are_refused(self):
+        self.assertIsNotNone(export_problem('pdf', 'editable', 'scanned'))
         self.assertIsNotNone(export_problem('docx', 'editable', 'image'))
         self.assertIsNotNone(export_problem('pdf', 'editable', None))
         self.assertIsNotNone(export_problem('docx', 'high_fidelity', None))

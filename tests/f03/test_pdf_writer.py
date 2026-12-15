@@ -12,7 +12,12 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from scan_service.api import export_problem
 from scan_service.export.pdf_writer import FONT_PATH, write_searchable_pdf
+from scan_service.pipeline import Processor
+from scan_service.store import Store
+
+from .support import temp_settings
 
 PAGE_W, PAGE_H = 400, 566
 
@@ -210,6 +215,45 @@ class SearchablePdfTests(unittest.TestCase):
             write_searchable_pdf({'pages': []}, blobs(1).__getitem__)
         with self.assertRaises(FileNotFoundError):
             write_searchable_pdf({'pages': [page(0, [])]}, blobs(1).__getitem__, font_path=Path('no/such/font.ttf'))
+
+
+class SearchableExportTests(unittest.TestCase):
+    def test_export_request_accepts_searchable_and_still_refuses_unknown_kinds(self):
+        self.assertIsNone(export_problem('pdf', 'editable', 'searchable'))
+        self.assertIsNone(export_problem('pdf', 'high_fidelity', 'searchable'))
+        self.assertIsNone(export_problem('pdf', 'editable', 'image'))
+        self.assertIsNotNone(export_problem('pdf', 'editable', 'scanned'))
+        self.assertIsNotNone(export_problem('pdf', 'editable', None))
+        self.assertIsNotNone(export_problem('docx', 'editable', 'searchable'))
+
+    def test_searchable_pdf_export_job_stores_a_findable_pdf(self):
+        settings, _ = temp_settings(profile_overrides={'scan': {'enhance': 'raw'}})
+        store = Store(settings)
+        full = settings.profile()
+        proc = Processor(store, settings, {}, full, store.ensure_profile(full))
+        user = {'id': store.create_user()}
+        doc = store.create_document(user['id'], 'Scan')
+        ok = store.put_artifact(doc['id'], 'selected', png((210, 210, 210)), 'image/png', PAGE_W, PAGE_H)
+        bad = store.put_artifact(doc['id'], 'original', png((90, 90, 90), (300, 400)), 'image/png', 300, 400)
+        good_page = page(0, [line('l1', [20, 40, 380, 70], 'Hồ sơ đăng ký học bổng')])
+        good_page['selected'], good_page['original'] = {'artifact_id': ok['id']}, {'artifact_id': ok['id']}
+        bad_page = page(1, [], status='failed', width=300, height=400)
+        bad_page['selected'] = bad_page['original'] = {'artifact_id': bad['id']}
+        job = store.create_job(doc['id'], user['id'], 'process', {})
+        revision = store.create_revision(doc['id'], job['id'], {'pages': [good_page, bad_page]}, user['id'])
+        export_job = store.create_job(doc['id'], user['id'], 'export',
+                                      {'revision_id': revision['id'], 'format': 'pdf', 'mode': 'editable',
+                                       'pdf_kind': 'searchable', 'allow_partial': True})
+        out = proc.export(export_job, None)
+        self.assertEqual(out['status'], 'SUCCEEDED')
+        self.assertTrue(any('2' in w for w in out['warnings']), 'the failed page is named in the warnings')
+        export = store.get_export(out['output_id'])
+        self.assertEqual((export['format'], export['pdf_kind']), ('pdf', 'searchable'))
+        self.assertEqual(export['diagnostics']['writer'], 'pdf_writer.v1')
+        self.assertEqual((export['diagnostics']['text_lines'], export['diagnostics']['failed_pages']), (1, [2]))
+        stored = store.get_artifact(export['artifact_id'])
+        self.assertEqual(stored['mime'], 'application/pdf')
+        self.assertEqual(extract_text(store.read_artifact(stored['id'])), [['Hồ sơ đăng ký học bổng'], []])
 
 
 if __name__ == '__main__':
