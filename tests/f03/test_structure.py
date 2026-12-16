@@ -226,6 +226,76 @@ class StraddleTests(unittest.TestCase):
         self.assertEqual(structure.split_across_cells(table, [170, 255, 390, 285]), [[170, 255, 390, 285]])
 
 
+class UnreadCellTests(unittest.TestCase):
+    """Photo 21: the row numbers 6 and 7 sit alone against the column ruling in a thumb's shadow; the line
+    detector found no box there and the TT cells stayed empty. A cell with no line but text-sized ink in it is
+    handed back with the ink's box, to be read by VietOCR."""
+
+    def page(self):
+        import cv2
+        gray = np.full((400, 800), 255, np.uint8)
+        for x in XS:
+            cv2.line(gray, (x, YS[0]), (x, YS[-1]), 0, 2)
+        for y in YS:
+            cv2.line(gray, (XS[0], y), (XS[-1], y), 0, 2)
+        gray[YS[1]:YS[3], XS[0]:XS[1]] = 150                                 # the shadow
+        cv2.putText(gray, '7', (112, 318), cv2.FONT_HERSHEY_SIMPLEX, 0.8, 100, 2)  # row 2, TT column, faint
+        return gray
+
+    def test_cell_with_ink_and_no_line_is_returned_with_a_box_to_read(self):
+        """The box is the cell's height and the ink's extent widened by half that height: VietOCR read the
+        bare ink of the photo-21 '6' as 'ẹ' (0.33) and the cell as '6' (0.91)."""
+        table = structure.grid_from_cells(grid_cells(XS, YS))
+        found = structure.unread_cells(table, self.page(), taken=set())
+        self.assertEqual(len(found), 1)
+        index, box = found[0]
+        cell = table['cells'][index]
+        self.assertEqual((cell['row'], cell['col']), (2, 0))
+        x0, y0, x1, y1 = cell['bbox']
+        self.assertTrue(x0 <= box[0] <= 112 and 128 <= box[2] <= x1, box)
+        self.assertEqual((box[1], box[3]), (y0, y1))
+
+    def test_cell_that_already_has_a_line_is_skipped(self):
+        table = structure.grid_from_cells(grid_cells(XS, YS))
+        index = next(i for i, c in enumerate(table['cells']) if (c['row'], c['col']) == (2, 0))
+        self.assertEqual(structure.unread_cells(table, self.page(), taken={index}), [])
+
+    def test_text_of_the_next_row_reaching_over_the_ruling_is_not_this_cells_text(self):
+        """Photo 21, bottom of a curled page: the last row's text sagged over the ruling into a thin cell above and
+        was read as 'ái lưa'. Ink that touches the top or bottom of the cell's inner area belongs to a neighbour."""
+        import cv2
+        table = structure.grid_from_cells(grid_cells(XS, YS))
+        gray = self.page()
+        cv2.rectangle(gray, (540, 280), (556, 306), 20, -1)                  # crosses the ruling at y=290, column 3
+        found = [table['cells'][i] for i, _box in structure.unread_cells(table, gray, taken=set())]
+        self.assertEqual([(c['row'], c['col']) for c in found], [(2, 0)])
+
+    def test_ink_under_a_line_already_read_is_not_read_again(self):
+        """Photo 22: the section row 'HỌC KỲ 2 ...' starts in the TT column, its line was placed in the next cell
+        by its centre, and the TT cell was read again as 'HỌC'. Ink covered by a read line's box is skipped."""
+        table = structure.grid_from_cells(grid_cells(XS, YS))
+        line = [105, 296, 380, 324]                                       # starts over the '7', centre in column 1
+        self.assertEqual(structure.unread_cells(table, self.page(), taken=set(), lines=[line]), [])
+
+    def test_a_sliver_row_is_not_read(self):
+        """Photo 21: the grid had a 17 px row (median 44 px) laid over the tops of the next row's letters. A cell
+        much lower than the table's rows cannot hold its own line of text."""
+        import cv2
+        gray = np.full((300, 300), 255, np.uint8)
+        cells = [{'row': r, 'col': 0, 'rowspan': 1, 'colspan': 1, 'bbox': [10.0, 10.0 + 40 * r, 200.0, 50.0 + 40 * r]}
+                 for r in range(4)]
+        cells.append({'row': 4, 'col': 0, 'rowspan': 1, 'colspan': 1, 'bbox': [10.0, 170.0, 200.0, 186.0]})
+        cv2.rectangle(gray, (40, 174), (46, 182), 0, -1)                     # glyph tops inside the sliver
+        self.assertEqual(structure.unread_cells({'cells': cells}, gray, taken={0, 1, 2, 3}), [])
+
+    def test_rulings_and_shadow_alone_are_not_text(self):
+        import cv2
+        table = structure.grid_from_cells(grid_cells(XS, YS))
+        gray = self.page()
+        cv2.rectangle(gray, (110, 295), (150, 325), 120, -1)                 # erase the digit, keep the shadow
+        self.assertEqual(structure.unread_cells(table, gray, taken=set()), [])
+
+
 class StripTests(unittest.TestCase):
     def test_short_table_is_one_window(self):
         self.assertEqual(structure_worker.strips(300, 1000), [(0, 300, 0, 300)])

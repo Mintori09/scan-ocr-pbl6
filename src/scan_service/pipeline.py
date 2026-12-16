@@ -23,6 +23,7 @@ DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.docu
 PDF_MIME = 'application/pdf'
 MD_MIME = 'text/markdown; charset=utf-8'
 PNG_MIME = 'image/png'
+EMPTY_CELL_MIN_CONFIDENCE = 0.5     # a read of an otherwise empty cell below this is dropped (stain, stamp edge)
 JPG_MIME = 'image/jpeg'
 WEIGHTS = (('geometry', 5), ('quality', 2), ('enhance', 43), ('lines', 8), ('recognize', 40), ('ir', 2))
 DECODE_MESSAGE = 'Không đọc được ảnh trang {n}: tệp hỏng hoặc không phải JPEG/PNG. Hãy chụp lại rồi thử lại.'
@@ -356,6 +357,26 @@ class Processor:
                     out.append({**line, 'bbox': [int(round(v)) for v in box], 'text': text, 'confidence': confidence})
             cut += 1
         lines = out
+        # a cell no line landed in but with text-sized ink (a lone row number by a ruling): read its ink by VietOCR
+        import cv2
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+        hits = table_adapter.assign_lines(kept, [l['bbox'] for l in lines])
+        cells_read = 0
+        for t_index, table in enumerate(kept):
+            empty = structure.unread_cells(table, gray, {hit[1] for hit in hits if hit and hit[0] == t_index},
+                                           lines=[l['bbox'] for l in lines])
+            if not empty:
+                continue
+            boxes = [box for _index, box in empty]
+            read = self.recognizer().read_polys(read_image, [[[a, b], [c, b], [c, d], [a, d]] for a, b, c, d in boxes],
+                                                float(self.lines_config().get('pad', 0.15)),
+                                                retry_pad=self.lines_config().get('retry_pad'))
+            for box, (text, confidence) in zip(boxes, read):
+                if confidence is not None and confidence >= EMPTY_CELL_MIN_CONFIDENCE and any(ch.isalnum() for ch in text):
+                    box = [int(round(v)) for v in box]
+                    lines.append({'bbox': box, 'text': text, 'confidence': confidence,
+                                  'height': float(box[3] - box[1]), 'axis': layout.text_axis(None, box)})
+                    cells_read += 1
         for line, hit in zip(lines, table_adapter.assign_lines(kept, [l['bbox'] for l in lines])):
             line.pop('cell', None)
             if hit is not None:
@@ -374,7 +395,7 @@ class Processor:
                           for region in regions]
         record = {'mode': 'model', 'tables': len(kept), 'rejected': rejected,
                   'grids': [[t['rows'], t['cols']] for t in kept], 'regions': [r['label'] for r in regions],
-                  'figures': len(figures), 'lines_cut': cut, 'tables_second_image': second, 'ms': round((time.perf_counter() - started) * 1000, 1)}
+                  'figures': len(figures), 'lines_cut': cut, 'cells_read': cells_read, 'tables_second_image': second, 'ms': round((time.perf_counter() - started) * 1000, 1)}
         found = {'figures': figures, 'columns': None, 'layout': {}, 'regions': public_regions, 'record': record}
         return [table_adapter.public(t) for t in kept], found, record, lines
 

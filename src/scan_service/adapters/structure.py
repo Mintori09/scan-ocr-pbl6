@@ -594,6 +594,69 @@ def split_across_cells(table, box):
     return [[a, y0, b, y1] for a, b in zip(edges, edges[1:])]
 
 
+CELL_INSET = 0.1          # share of a cell's width/height kept clear of its rulings when looking for ink
+INK_DARKER = 0.75         # ink is darker than this share of the cell's median brightness (works under a shadow;
+                          # at 0.6 the faint '7' of photo 21 broke into stubs)
+MIN_GLYPH_HEIGHT = 0.3    # a glyph is at least this share of the cell's inner height
+MIN_ROW_SHARE = 0.6       # a cell lower than this share of the table's median row height is not read
+
+
+def _covered(box, lines) -> bool:
+    """True when half of `box` or more lies under one of the line boxes."""
+    area = max(1.0, (box[2] - box[0]) * (box[3] - box[1]))
+    for x0, y0, x1, y1 in lines:
+        w, h = min(box[2], x1) - max(box[0], x0), min(box[3], y1) - max(box[1], y0)
+        if w > 0 and h > 0 and w * h >= 0.5 * area:
+            return True
+    return False
+
+
+def unread_cells(table, gray, taken, lines=()) -> list:
+    """Cells no line landed in (index not in `taken`) that still hold text-sized ink: a lone row number pressed
+    against a ruling is often skipped by the line detector (photo 21). -> [(cell index, box)]: the box VietOCR
+    should read, the cell's full height and the ink's extent widened by half that height (inside the cell), since
+    VietOCR misreads a crop cut tight around one glyph. Ruling stubs (thin and as long as the cell) and a uniform
+    shadow are not ink. Ink lying under a line already read (`lines`, boxes) is that line's start or end, which
+    was placed in the next cell by its centre: it is not read twice."""
+    import cv2
+    found = []
+    rows = [c['bbox'][3] - c['bbox'][1] for c in table['cells'] if c.get('rowspan', 1) == 1]
+    row_height = float(np.median(rows)) if rows else 0.0
+    for index, cell in enumerate(table['cells']):
+        if index in taken:
+            continue
+        x0, y0, x1, y1 = cell['bbox']
+        if y1 - y0 < MIN_ROW_SHARE * row_height:
+            continue                                        # a sliver row of the grid, not a line of text
+        dx, dy = max(2.0, CELL_INSET * (x1 - x0)), max(2.0, CELL_INSET * (y1 - y0))
+        ax, ay = int(round(x0 + dx)), int(round(y0 + dy))
+        crop = gray[max(0, ay):max(0, int(round(y1 - dy))), max(0, ax):max(0, int(round(x1 - dx)))]
+        if crop.shape[0] < 6 or crop.shape[1] < 4:
+            continue
+        ink = (crop < INK_DARKER * float(np.median(crop))).astype(np.uint8)
+        count, _labels, stats, _centres = cv2.connectedComponentsWithStats(ink, connectivity=8)
+        h_in, w_in = crop.shape
+        boxes = []
+        for x, y, w, h, _area in stats[1:count]:
+            if h < MIN_GLYPH_HEIGHT * h_in:
+                continue
+            if (h >= 0.9 * h_in and w <= 0.25 * h) or (w >= 0.9 * w_in and h <= 0.25 * w):
+                continue                                    # a ruling that leaks into the inset
+            if y == 0 or y + h == h_in:
+                continue                                    # a neighbouring row's text (or a thumb) over the ruling
+            boxes.append((x, y, x + w, y + h))
+        if boxes:
+            ink = [ax + min(b[0] for b in boxes), ay + min(b[1] for b in boxes),
+                   ax + max(b[2] for b in boxes), ay + max(b[3] for b in boxes)]
+            if _covered(ink, lines):
+                continue
+            margin = 0.5 * (y1 - y0)
+            left = max(x0, ink[0] - margin)
+            right = min(x1, ink[2] + margin)
+            found.append((index, [float(left), float(y0), float(right), float(y1)]))
+    return found
+
+
 def accept(table):
     """(keep, reason) for a table built from detected cells. The heuristic gates on empty columns and lines across
     rulings (tables.accept) guard against rulings read from letter stems; here the cells come from a table model

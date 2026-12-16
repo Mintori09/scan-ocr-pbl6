@@ -42,6 +42,27 @@ class DocxTableTests(unittest.TestCase):
         normal = self.document.tables[0].cell(1, 1).paragraphs[0].runs[0]
         self.assertNotEqual(normal.font.size and normal.font.size.pt, 9)
 
+    def test_course_code_fits_on_one_line_in_a_wide_table(self):
+        """A 12-column transcript (photos 20-23): the narrow columns were all shrunk to 27 pt when the minimum
+        pushed the table past the text width, and Word broke the code '1022970' into '10229 / 70'. A column is
+        now at least as wide as its longest word, and the room is taken from the wide columns only."""
+        from scan_service.export.docx_writer import TEXT_WIDTH_PT, DENSE_PT, DENSE_MARGIN_PT, _column_widths
+        px = [30, 70, 300] + [30] * 9                           # TT, code, course name, 9 score columns
+        edges = [sum(px[:i]) for i in range(13)]
+        cells = [{'row': 0, 'col': c, 'rowspan': 1, 'colspan': 1, 'bbox': [edges[c], 0, edges[c + 1], 40],
+                  'text_raw': '8.0'} for c in range(12)]
+        cells[1]['text_raw'] = '1022970'
+        cells[0]['text_raw'], cells[0]['header'] = 'TT', True          # bold capitals are wider than digits
+        cells[3]['text_raw'], cells[3]['header'] = 'PHỤ', True
+        widths = _column_widths({'rows': 1, 'cols': 12, 'cells': cells}, DENSE_PT, DENSE_MARGIN_PT)
+        self.assertGreaterEqual(widths[0], 2 * 0.75 * 1.1 * DENSE_PT + 2 * DENSE_MARGIN_PT, "'TT' is not broken")
+        self.assertGreaterEqual(widths[3], 3 * 0.75 * 1.1 * DENSE_PT + 2 * DENSE_MARGIN_PT, "'PHỤ' is not broken")
+        need = 7 * 0.5 * DENSE_PT + 2 * DENSE_MARGIN_PT        # seven digits are half an em each in Times
+        self.assertGreaterEqual(widths[1], need)
+        self.assertGreaterEqual(min(widths), 3 * 0.5 * DENSE_PT + 2 * DENSE_MARGIN_PT, "'8.0' fits as well")
+        self.assertLessEqual(sum(widths), TEXT_WIDTH_PT + 0.01)
+        self.assertEqual(max(widths), widths[2], 'the name column gives up the room and stays the widest')
+
     def test_merged_cell_spans_the_row(self):
         table = self.document.tables[0]
         self.assertIs(table.cell(0, 0)._tc, table.cell(0, 2)._tc)

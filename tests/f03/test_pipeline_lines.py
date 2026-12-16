@@ -229,6 +229,25 @@ class StructureStageTests(unittest.TestCase):
         self.assertTrue(all('height' in l for l in lines))
         self.assertEqual(proc.layout_warning(), 'layout_model')
 
+    def test_an_empty_cell_with_a_digit_in_it_is_read_by_vietocr(self):
+        """The detector found no line for a lone row number; the cell is cropped around its ink and read."""
+        import cv2
+        proc = processor(layout=model_layout())
+        proc._recognizer = EchoRecognizer()
+        try:
+            img, lines, polys = self.page()
+            cv2.putText(img, '7', (112, 318), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (20, 20, 20), 2)   # row 2, column 0
+            tables, _found, record, lines = proc.find_page_structure(img, img, lines, polys)
+        finally:
+            proc.close()
+        cells = {(c['row'], c['col']): i for i, c in enumerate(tables[0]['cells'])}
+        added = [l for l in lines if l.get('cell') and l['cell'][1] == cells[(2, 0)]]
+        self.assertEqual(len(added), 1)
+        self.assertTrue(all(k in added[0] for k in ('height', 'axis', 'confidence')))
+        self.assertEqual(record['cells_read'], 1)
+        self.assertFalse([l for l in lines if l.get('cell') and l['cell'][1] == cells[(2, 3)]],
+                         'a blank cell stays blank')
+
     def test_a_grid_that_misses_cells_is_found_again_on_the_enhanced_page(self):
         """Cells are found on the page before enhancement; when that grid does not place every detected cell the
         enhanced page is asked too, and the grid placing the larger share of its cells is kept (photo 3032: the

@@ -89,29 +89,55 @@ def _runs(paragraph, lines, flagged, low_confidence_threshold, keep_lines=False,
             run.font.highlight_color = WD_COLOR_INDEX.YELLOW
 
 
-MIN_COLUMN_PT = 34                # with DENSE_PT text and DENSE_MARGIN_PT, "8.0" and "1022970" fit on one line
 DENSE_COLUMNS = 8                 # a table with this many columns or more is set in smaller type ...
 DENSE_PT = 9
 DENSE_MARGIN_PT = 2               # ... with narrower cell margins (Word's default is 5.4 pt a side)
+WORD_MARGIN_PT = 5.4
+DIGIT_EM, UPPER_EM, LOWER_EM = 0.5, 0.75, 0.55   # Times New Roman advance widths, rounded up
+BOLD_SCALE = 1.1                  # header cells are bold
+LONGEST_WORD_EM = 6.0             # a longer "word" (a URL, a misread) may wrap rather than starve the others
 
 
-def _column_widths(grid):
+def _word_em(word, bold):
+    em = sum(DIGIT_EM if ch.isdigit() else UPPER_EM if ch.isupper() else LOWER_EM for ch in word)
+    return min(LONGEST_WORD_EM, em * (BOLD_SCALE if bold else 1.0))
+
+
+def _column_widths(grid, size=BODY_PT, margin=WORD_MARGIN_PT):
     """Column widths in pt: each column's share of the table on the photo (median width of its single-column
-    cells), scaled to the text width; None when no cell gives a width (Word then splits evenly)."""
+    cells), scaled to the text width; None when no cell gives a width (Word then splits evenly). A column is never
+    narrower than its longest word (up to LONGEST_WORD_EM) at `size` plus the cell margins, so a course code such
+    as 1022970 or a bold header 'TT' stays on one line; the room comes out of the columns wider than their minimum."""
     import statistics
-    measured = {}
+    measured, longest = {}, {}
     for cell in grid['cells']:
-        if cell['colspan'] == 1 and cell.get('bbox'):
+        if cell['colspan'] != 1:
+            continue
+        if cell.get('bbox'):
             measured.setdefault(cell['col'], []).append(cell['bbox'][2] - cell['bbox'][0])
+        words = ' '.join(line['text_raw'] for line in _shown(cell)).split()
+        longest[cell['col']] = max([longest.get(cell['col'], LOWER_EM)] +
+                                   [_word_em(w, bool(cell.get('header'))) for w in words])
     if not measured:
         return None
     known = {c: statistics.median(v) for c, v in measured.items()}
     fallback = statistics.median(known.values())
     raw = [max(1.0, known.get(c, fallback)) for c in range(grid['cols'])]
-    scale = TEXT_WIDTH_PT / sum(raw)
-    widths = [max(MIN_COLUMN_PT, w * scale) for w in raw]
-    shrink = TEXT_WIDTH_PT / sum(widths)                  # the minimum may push the total past the text width
-    return [w * min(1.0, shrink) for w in widths]
+    floor = [longest.get(c, LOWER_EM) * size + 2 * margin for c in range(grid['cols'])]
+    if sum(floor) >= TEXT_WIDTH_PT:                         # cannot all fit: share the width by the minimums
+        return [f * TEXT_WIDTH_PT / sum(floor) for f in floor]
+    widths = [w * TEXT_WIDTH_PT / sum(raw) for w in raw]
+    while True:                                             # raise columns below their floor, shrink the rest
+        low = [c for c, w in enumerate(widths) if w < floor[c] - 1e-6]
+        if not low:
+            return widths
+        for c in low:
+            widths[c] = floor[c]
+        free = [c for c, w in enumerate(widths) if w > floor[c] + 1e-6]
+        excess = sum(widths) - TEXT_WIDTH_PT
+        share = sum(widths[c] for c in free)
+        for c in free:
+            widths[c] -= excess * widths[c] / share
 
 
 def _table(document, element, flagged, low_confidence_threshold):
@@ -128,7 +154,7 @@ def _table(document, element, flagged, low_confidence_threshold):
             edge.set(qn('w:type'), 'dxa')
             margins.append(edge)
         table._tbl.tblPr.append(margins)
-    widths = _column_widths(grid)
+    widths = _column_widths(grid, DENSE_PT, DENSE_MARGIN_PT) if dense else _column_widths(grid)
     if widths:
         table.autofit = False
         for r in range(grid['rows']):
