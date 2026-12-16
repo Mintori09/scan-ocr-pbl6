@@ -40,13 +40,14 @@ enum JobStage { uploading, checkingQuality, qualityReview, processing, exporting
 
 class JobViewState {
   const JobViewState(this.stage, {this.progress = 0, this.message, this.filePath, this.lowConfidence = const [],
-      this.recognizedLines = const [], this.elapsedSeconds, this.warnings = const [], this.qualityIssues = const []});
+      this.recognizedLines = const [], this.tables = const [], this.elapsedSeconds, this.warnings = const [], this.qualityIssues = const []});
   final JobStage stage;
   final int progress;
   final String? message;
   final String? filePath;
   final List<LowConfidenceLine> lowConfidence;
   final List<RecognizedLine> recognizedLines;
+  final List<TableBlock> tables;
   final double? elapsedSeconds;
   final List<String> warnings;
   final List<PageQualityIssue> qualityIssues;
@@ -295,7 +296,7 @@ class JobRepository {
     sw.stop();
     final elapsed = info.elapsedSeconds ?? (sw.elapsedMilliseconds / 1000.0);
     yield JobViewState(JobStage.done, progress: 100, filePath: path, lowConfidence: info.lowConfidence,
-        recognizedLines: info.recognizedLines, elapsedSeconds: elapsed,
+        recognizedLines: info.recognizedLines, tables: info.tables, elapsedSeconds: elapsed,
         warnings: [...job.warnings, ...info.warnings]);
   }
 

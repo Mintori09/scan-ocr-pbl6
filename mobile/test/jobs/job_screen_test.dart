@@ -45,7 +45,7 @@ Map<String, dynamic> job(String id, String status, {int progress = 0, List<Strin
 const qualityJobId = '00000000-0000-4000-8000-000000000007';
 
 MockClient fakeServer({required List<Map<String, dynamic>> processStates, required List<String> seen,
-    List<String> qualityFlags = const [], int? qualityPostStatus, List<Map<String, dynamic>>? prepareBodies, bool imageError = false}) {
+    List<String> qualityFlags = const [], int? qualityPostStatus, List<Map<String, dynamic>>? prepareBodies, bool imageError = false, List<Object> tables = const []}) {
   var poll = 0;
   return MockClient((request) async {
     final path = request.url.path.replaceFirst('/api/v1', '');
@@ -97,6 +97,7 @@ MockClient fakeServer({required List<Map<String, dynamic>> processStates, requir
         return json({'id': exportId, 'document_id': docId, 'revision_id': revId, 'format': 'docx', 'mode': 'editable',
           'pdf_kind': null, 'sha256': 'a' * 64, 'warnings': [], 'diagnostics': {
             'elapsed_seconds': 12.34,
+            'tables': tables,
             'recognized_lines': [
               {'page_index': 0, 'line_id': 'p0-e1-l2', 'text': 'Độc lập - Tự do', 'confidence': 0.42,
                 'bbox': [200, 240, 600, 290], 'page_width': 960, 'page_height': 1280,
@@ -172,6 +173,14 @@ void main() {
       'POST /documents/$docId/jobs', 'GET /jobs/$jobId', 'POST /documents/$docId/exports',
       'GET /exports/$exportId/download']));
     expect(seen, isNot(contains('PATCH /documents/$docId/pages/$pageId/prepare')), reason: 'no corners -> server finds them');
+  });
+
+  test('APP-TABLE-01: tables of the export reach the result state', () async {
+    const table = {'page_index': 0, 'rows': 1, 'cols': 1, 'font_pt': 12, 'col_widths': [451.3], 'cells': [
+      {'row': 0, 'col': 0, 'rowspan': 1, 'colspan': 1, 'header': false, 'text': 'Ô', 'line_ids': ['p0-e1-l2']}]};
+    final done = await repo(fakeServer(processStates: doneStates, seen: <String>[], tables: [table]))
+        .run([pageImage]).last;
+    expect(done.tables.single.cells.single.text, 'Ô');
   });
 
   testWidgets('T045: corners from the crop editor go to operation 5 before processing', (tester) async {

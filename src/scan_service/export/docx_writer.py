@@ -140,6 +140,28 @@ def _column_widths(grid, size=BODY_PT, margin=WORD_MARGIN_PT):
             widths[c] -= excess * widths[c] / share
 
 
+def table_blocks(ir: dict) -> list:
+    """APP-TABLE-01: every table as the Word file lays it out (column widths, type size, printed text), for the
+    app's text view. line_ids tie each cell to the recognized lines."""
+    out = []
+    for page in ir['pages']:
+        for element in page.get('elements') or []:
+            grid = element.get('table') if element.get('kind') == 'table' else None
+            if not grid:
+                continue
+            dense = grid['cols'] >= DENSE_COLUMNS
+            widths = _column_widths(grid, DENSE_PT, DENSE_MARGIN_PT) if dense else _column_widths(grid)
+            out.append({
+                'page_index': page['page_index'], 'rows': grid['rows'], 'cols': grid['cols'],
+                'font_pt': DENSE_PT if dense else BODY_PT,
+                'col_widths': [round(w, 2) for w in widths or [TEXT_WIDTH_PT / grid['cols']] * grid['cols']],
+                'cells': [{'row': c['row'], 'col': c['col'], 'rowspan': c['rowspan'], 'colspan': c['colspan'],
+                           'header': bool(c.get('header')),
+                           'text': unicodedata.normalize('NFC', ' '.join(l['text_raw'] for l in _shown(c))),
+                           'line_ids': [l['line_id'] for l in c.get('lines') or []]} for c in grid['cells']]})
+    return out
+
+
 def _table(document, element, flagged, low_confidence_threshold):
     """Real Word table (US3-AS1): merged cells via Word merges, header row repeats on a new page."""
     grid = element['table']

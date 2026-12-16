@@ -28,6 +28,7 @@ _Json _manifest(
     'elapsedSeconds': state.elapsedSeconds,
     'warnings': state.warnings,
     'lines': [for (final line in state.recognizedLines) line.toJson()],
+    'tables': [for (final table in state.tables) table.toJson()],
     'lowConfidence': [
       for (final line in state.lowConfidence)
         {
@@ -184,6 +185,8 @@ Future<SavedScan> _restore(Directory dir, ScanSummary summary, _Json data) async
         for (final line in data['lowConfidence']) LowConfidenceLine.fromJson(line),
       ]),
       recognizedLines: List.unmodifiable([for (final line in data['lines']) RecognizedLine.fromJson(line)]),
+      // Optional: documents saved before APP-TABLE-01 have none.
+      tables: List.unmodifiable(TableBlock.listFrom(data['tables'])),
     ),
   );
 }

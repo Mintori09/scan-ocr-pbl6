@@ -5464,6 +5464,56 @@ components:
         diagnostics:
           type: object
           properties:
+            tables:
+              type: array
+              description: 'APP-TABLE-01: tables as laid out in the Word export (docx and md exports)'
+              items:
+                type: object
+                properties:
+                  page_index:
+                    type: integer
+                    minimum: 0
+                  rows:
+                    type: integer
+                    minimum: 1
+                  cols:
+                    type: integer
+                    minimum: 1
+                  font_pt:
+                    type: number
+                  col_widths:
+                    type: array
+                    items:
+                      type: number
+                  cells:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        row:
+                          type: integer
+                          minimum: 0
+                        col:
+                          type: integer
+                          minimum: 0
+                        rowspan:
+                          type: integer
+                          minimum: 1
+                        colspan:
+                          type: integer
+                          minimum: 1
+                        header:
+                          type: boolean
+                        text:
+                          type: string
+                        line_ids:
+                          type: array
+                          items:
+                            type: string
+                      required: [row, col, rowspan, colspan, header, text, line_ids]
+                      additionalProperties: false
+                required: [page_index, rows, cols, font_pt, col_widths, cells]
+                additionalProperties: false
             recognized_lines:
               type: array
               description: Reading order. bbox and page dimensions use canonical pixels. Source geometry is optional and uses the upright upload before cropping.

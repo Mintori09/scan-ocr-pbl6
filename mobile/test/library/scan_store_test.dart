@@ -36,6 +36,11 @@ void main() {
     ],
   };
 
+  const table = {
+    'page_index': 0, 'rows': 1, 'cols': 1, 'font_pt': 12, 'col_widths': [451.3],
+    'cells': [{'row': 0, 'col': 0, 'rowspan': 1, 'colspan': 1, 'header': false, 'text': 'Đà Nẵng', 'line_ids': ['l1']}],
+  };
+
   Future<SavedScan> save({String title = 'Đề cương', DateTime? createdAt, String? path}) => store.save(
     title: title,
     pages: [page],
@@ -49,6 +54,7 @@ void main() {
         RecognizedLine.fromJson({...line, 'line_id': 'l2', 'text': 'Huế'}),
       ],
       warnings: const ['Kiểm tra lại dòng 1'],
+      tables: TableBlock.listFrom([table]),
     ),
     files: {'docx': path ?? word.path},
     documentId: document,
@@ -119,6 +125,7 @@ void main() {
     expect(copy.state.warnings.single, 'Kiểm tra lại dòng 1');
     expect(copy.state.elapsedSeconds, 12.3);
     expect(copy.state.lowConfidence.single.text, 'Đà Nẵng');
+    expect([for (final t in copy.state.tables) t.toJson()], [table]);
     expect(copy.state.recognizedLines.map((l) => l.text), ['Đà Nẵng', 'Huế']);
     for (final entry in line.entries) {
       expect(copy.state.recognizedLines.first.toJson()[entry.key], entry.value);

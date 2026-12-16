@@ -127,6 +127,63 @@ class RecognizedLine {
   };
 }
 
+class TableCellBlock {
+  TableCellBlock.fromJson(Map<String, dynamic> j)
+      : row = j['row'] as int,
+        col = j['col'] as int,
+        rowspan = j['rowspan'] as int,
+        colspan = j['colspan'] as int,
+        header = j['header'] as bool,
+        text = j['text'] as String,
+        lineIds = List<String>.from(j['line_ids'] as List);
+  final int row, col, rowspan, colspan;
+  final bool header;
+  final String text;
+  final List<String> lineIds;
+
+  Map<String, dynamic> toJson() => {
+    'row': row, 'col': col, 'rowspan': rowspan, 'colspan': colspan, 'header': header, 'text': text,
+    'line_ids': lineIds,
+  };
+}
+
+/// A table as the Word export lays it out (column widths in pt at [fontPt]).
+class TableBlock {
+  TableBlock.fromJson(Map<String, dynamic> j)
+      : pageIndex = j['page_index'] as int,
+        rows = j['rows'] as int,
+        cols = j['cols'] as int,
+        fontPt = j['font_pt'] as num,
+        colWidths = List<num>.from(j['col_widths'] as List),
+        cells = [for (final c in j['cells'] as List) TableCellBlock.fromJson(Map<String, dynamic>.from(c as Map))];
+  final int pageIndex, rows, cols;
+  final num fontPt;
+  final List<num> colWidths;
+  final List<TableCellBlock> cells;
+
+  /// Null for a table that cannot be drawn; its lines are then listed as plain text.
+  static TableBlock? tryParse(Object? json) {
+    try {
+      final t = TableBlock.fromJson(Map<String, dynamic>.from(json as Map));
+      final drawable = t.rows >= 1 && t.rows <= 500 && t.cols >= 1 && t.cols <= 100 && t.fontPt > 0 &&
+          t.colWidths.length == t.cols && t.colWidths.every((w) => w > 0 && w.isFinite) &&
+          t.cells.every((c) => c.row >= 0 && c.col >= 0 && c.rowspan >= 1 && c.colspan >= 1 &&
+              c.row + c.rowspan <= t.rows && c.col + c.colspan <= t.cols);
+      return drawable ? t : null;
+    } on TypeError {
+      return null;
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
+    'page_index': pageIndex, 'rows': rows, 'cols': cols, 'font_pt': fontPt, 'col_widths': colWidths,
+    'cells': [for (final c in cells) c.toJson()],
+  };
+
+  static List<TableBlock> listFrom(Object? json) =>
+      [for (final item in (json as List? ?? const [])) if (tryParse(item) case final table?) table];
+}
+
 class ExportInfo {
   ExportInfo.fromJson(Map<String, dynamic> j)
       : id = j['id'] as String,
@@ -141,12 +198,14 @@ class ExportInfo {
         recognizedLines = [
           for (final line in ((j['diagnostics'] as Map?)?['recognized_lines'] as List? ?? const []))
             RecognizedLine.fromJson(Map<String, dynamic>.from(line as Map))
-        ];
+        ],
+        tables = TableBlock.listFrom((j['diagnostics'] as Map?)?['tables']);
   final String id, format, sha256;
   final List<String> warnings;
   final double? elapsedSeconds;
   final List<LowConfidenceLine> lowConfidence;
   final List<RecognizedLine> recognizedLines;
+  final List<TableBlock> tables;
 }
 
 /// Server quality report (operation 6, openapi `Quality`).

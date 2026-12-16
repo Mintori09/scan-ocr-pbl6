@@ -2,13 +2,19 @@
 import io
 import unittest
 
+import sys
+
 import numpy as np
+from docx import Document
 from PIL import Image
 
-from .support import temp_settings
-from scan_service.api import export_problem
+from .support import ROOT, temp_settings
+from scan_service.api import export_out, export_problem
 from scan_service.pipeline import Processor, recognized_lines
 from scan_service.store import Store
+
+sys.path.insert(0, str(ROOT / 'docs/requirements/contracts'))
+from validate_contracts import validate_api_schema  # noqa: E402
 
 
 def png_bytes(color=(220, 220, 220), size=(300, 420)):
@@ -155,6 +161,42 @@ class MultiFormatExportTests(unittest.TestCase):
             with Image.open(io.BytesIO(blob)) as im:
                 self.assertEqual(im.size, (300, 420))
             self.assertEqual(len(export['diagnostics']['recognized_lines']), 6)
+
+
+class TableBlockTests(unittest.TestCase):
+    """APP-TABLE-01: the app draws the same tables as the Word file."""
+
+    def test_docx_export_reports_tables_as_word_lays_them_out(self):
+        settings, _ = temp_settings()
+        store = Store(settings)
+        full = settings.profile()
+        proc = Processor(store, settings, {}, full, store.ensure_profile(full))
+        user = {'id': store.create_user()}
+        doc = store.create_document(user['id'], 'Table Doc')
+        art = store.put_artifact(doc['id'], 'selected', png_bytes(), 'image/png', 300, 420)
+        job = store.create_job(doc['id'], user['id'], 'process', {})
+        ir = sample_ir(art['id'])
+        page = ir['pages'][0]
+        page['page_id'] = 'page-1'
+        ir['page_order'] = ['page-1']
+        page['reading_order'] = [e['element_id'] for e in page['elements']]
+        table = page['elements'][2]
+        for cell in table['table']['cells']:
+            cell.update(header=cell['row'] == 0, bbox=[0, 0, 60 if cell['col'] == 0 else 180, 20])
+        table['table']['cells'][2]['text_corrected'] = 'Giá trị MỘT'
+        rev = store.create_revision(doc['id'], job['id'], ir, user['id'])
+        export_job = store.create_job(doc['id'], user['id'], 'export',
+                                      {'revision_id': rev['id'], 'format': 'docx', 'mode': 'editable',
+                                       'pdf_kind': None, 'allow_partial': False})
+        out = proc.export(export_job, None)
+        export = store.get_export(out['output_id'])
+        [block] = export['diagnostics']['tables']
+        self.assertEqual((block['page_index'], block['rows'], block['cols'], block['font_pt']), (0, 2, 2, 12))
+        word = Document(io.BytesIO(store.read_artifact(export['artifact_id']))).tables[0]
+        self.assertEqual([round(w) for w in block['col_widths']], [round(c.width.pt) for c in word.rows[0].cells])
+        self.assertEqual(block['cells'][2], {'row': 1, 'col': 0, 'rowspan': 1, 'colspan': 1, 'header': False,
+                                             'text': 'Giá trị MỘT', 'line_ids': ['p0-e3-c3-l1']})
+        validate_api_schema('Export', export_out(store, export))
 
 
 if __name__ == '__main__':

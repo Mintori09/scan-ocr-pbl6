@@ -693,6 +693,7 @@ class Processor:
             return self.export_image(job, spec)
         revision = self.store.get_revision(spec['revision_id'])
         started = time.perf_counter()
+        from .export.docx_writer import table_blocks
         if fmt == 'md':
             from .export.markdown_writer import write_markdown
             data = write_markdown(revision['ir'])
@@ -712,6 +713,7 @@ class Processor:
                                           {'warnings': warnings, 'writer': writer,
                                            'low_confidence_lines': low,
                                            'recognized_lines': lines,
+                                           'tables': table_blocks(revision['ir']),
                                            'elapsed_seconds': self._elapsed_seconds(revision),
                                            'ir_sha': revision['ir_sha'],
                                            'ms': round((time.perf_counter() - started) * 1000, 1)})

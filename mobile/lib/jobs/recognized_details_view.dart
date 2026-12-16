@@ -5,13 +5,15 @@ import '../api/client.dart';
 import '../theme/app_theme.dart';
 import 'bbox_overlay_view.dart';
 import 'job_repository.dart';
+import 'table_grid.dart';
 
 /// The same line object links the source polygon, reading-order text and canonical bbox.
 class RecognizedDetailsView extends StatefulWidget {
-  const RecognizedDetailsView({super.key, required this.pages, required this.lines});
+  const RecognizedDetailsView({super.key, required this.pages, required this.lines, this.tables = const []});
 
   final List<PageImage> pages;
   final List<RecognizedLine> lines;
+  final List<TableBlock> tables;
 
   @override
   State<RecognizedDetailsView> createState() => _RecognizedDetailsViewState();
@@ -154,12 +156,48 @@ class _RecognizedDetailsViewState extends State<RecognizedDetailsView> {
           ),
         ],
       ),
-    for (final line in widget.lines)
-      _selectable(line, Text(line.text, style: const TextStyle(fontSize: 16, height: 1.5))),
+    for (final (line, table) in _blocks())
+      if (table == null)
+        _selectable(line, Text(line.text, style: const TextStyle(fontSize: 16, height: 1.5)))
+      else
+        TableGrid(
+          table: table,
+          selectedLineId: _selected?.pageIndex == table.pageIndex ? _selected?.lineId : null,
+          onTap: (cell) => _open(
+              0, widget.lines.firstWhere((l) => l.pageIndex == table.pageIndex && l.lineId == cell.lineIds.first)),
+        ),
   ];
 
+  /// Reading order with each table once, where its first line was (its other lines are inside it).
+  Iterable<(RecognizedLine, TableBlock?)> _blocks() sync* {
+    final owner = {
+      for (final table in widget.tables)
+        for (final cell in table.cells)
+          for (final id in cell.lineIds) '${table.pageIndex}/$id': table,
+    };
+    final drawn = <TableBlock>{};
+    for (final line in widget.lines) {
+      final table = owner['${line.pageIndex}/${line.lineId}'];
+      if (table == null || drawn.add(table)) yield (line, table);
+    }
+  }
+
+  static String _tableText(TableBlock table) {
+    final rows = <int, List<TableCellBlock>>{};
+    for (final cell in table.cells) {
+      (rows[cell.row] ??= []).add(cell);
+    }
+    return [
+      for (final row in rows.keys.toList()..sort())
+        (rows[row]!..sort((a, b) => a.col - b.col)).map((c) => c.text).join('\t'),
+    ].join('\n');
+  }
+
   Future<void> _copy() async {
-    final fullText = widget.lines.map((l) => l.text).where((t) => t.isNotEmpty).join('\n');
+    final fullText = _blocks()
+        .map((b) => b.$2 == null ? b.$1.text : _tableText(b.$2!))
+        .where((t) => t.isNotEmpty)
+        .join('\n');
     try {
       await Clipboard.setData(ClipboardData(text: fullText));
       if (mounted) {

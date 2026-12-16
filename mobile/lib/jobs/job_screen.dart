@@ -296,7 +296,7 @@ class _JobScreenState extends State<JobScreen> {
               label: const Text('Xem ảnh đã xử lý'),
             ),
             const SizedBox(height: 8),
-            RecognizedDetailsView(pages: widget.pages, lines: _state.recognizedLines),
+            RecognizedDetailsView(pages: widget.pages, lines: _state.recognizedLines, tables: _state.tables),
             const SizedBox(height: 12),
             for (final warning in _state.warnings)
               Text(warning, style: const TextStyle(color: AppTheme.warning)),
