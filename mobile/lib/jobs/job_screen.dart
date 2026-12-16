@@ -22,6 +22,7 @@ class JobScreen extends StatefulWidget {
     this.saved,
     this.autoExport = false,
     this.resume = false,
+    this.askEnhance = false,
   });
 
   static const retakeResult = 'retake';
@@ -33,6 +34,9 @@ class JobScreen extends StatefulWidget {
 
   /// Go on with a document restored after a restart (T068): unsent pages are sent, a started job is followed.
   final bool resume;
+
+  /// Offer the picture enhancement before a new document is read (APP-FLOW-02).
+  final bool askEnhance;
 
   @override
   State<JobScreen> createState() => _JobScreenState();
@@ -49,12 +53,57 @@ class _JobScreenState extends State<JobScreen> {
   final _clock = Stopwatch();
   String? _busy;
 
+  /// Ask, show the enhanced pictures (they can be saved there), then read the pages.
+  Future<void> _offerEnhance() async {
+    while (mounted) {
+      final enhance = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Nâng cao chất lượng ảnh?'),
+          content: const Text('Ảnh sáng và rõ hơn để lưu lại. Trên máy chủ CPU việc này mất vài phút. '
+              'Chữ vẫn được đọc trên ảnh đã làm phẳng.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Bỏ qua')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Nâng chất lượng')),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (enhance == null) return Navigator.pop(context, JobScreen.retakeResult); // system back: leave
+      if (enhance) {
+        try {
+          await _repo.send(widget.pages);
+        } catch (error) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(error is ApiProblem ? error.detail : 'Không tải được ảnh lên. Hãy kiểm tra kết nối.')));
+          continue;
+        }
+        if (!mounted || _repo.cancelled) return;
+        final next = await Navigator.of(context).push<bool>(MaterialPageRoute(
+            builder: (_) => ProcessedScreen(
+                api: _repo.api, documentId: _repo.documentId!, originals: widget.pages,
+                store: _store, stage: _repo.save, nextLabel: 'Nhận diện văn bản')));
+        if (!mounted) return;
+        if (next != true) continue;
+      }
+      setState(() => _start(_repo.run(widget.pages)));
+      return;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     final saved = _saved;
     if (saved == null) {
-      _start(widget.resume ? _repo.retry(widget.pages) : _repo.run(widget.pages));
+      if (widget.askEnhance) {
+        _state = const JobViewState(JobStage.uploading);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _offerEnhance());
+      } else {
+        _start(widget.resume ? _repo.retry(widget.pages) : _repo.run(widget.pages));
+      }
       return;
     }
     _repo.resumeExport(saved.documentId, saved.revisionId, partial: saved.isPartial);

@@ -32,6 +32,7 @@ class PageImageApiTests(unittest.TestCase):
             self.calls += 1
             return 255 - image
         app.state.jobs.processor.scan_enhancer = lambda: (invert, 'm4')
+        app.state.jobs.processor.orient = lambda image, matrix, prepare: (image, matrix, None)   # needs VietOCR
         self.headers = self.device()
         self.doc = self.client.post(f'{PREFIX}/documents', json={'title': 'Bước', 'locale': 'vi-VN'},
                                     headers=self.headers).json()['id']
@@ -76,10 +77,27 @@ class PageImageApiTests(unittest.TestCase):
         exported, _ = write_image_export(ir, self.store.read_artifact, 'png', lambda image: 255 - image)
         np.testing.assert_array_equal(pixels(first.content), pixels(exported))
 
-    def test_unprocessed_or_failed_page_says_so(self):
-        response = self.client.get(self.url('processed'), headers=self.headers)
-        self.assertEqual(response.status_code, 409)
-        self.assertIn('chưa được xử lý', response.json()['detail'])
+    def test_both_pictures_are_ready_before_the_page_is_read(self):
+        """APP-FLOW-02: the app offers the enhancement before OCR; no revision exists yet."""
+        cut = self.client.get(self.url('processed'), headers=self.headers)
+        self.assertEqual(cut.status_code, 200, cut.text)
+        enhanced = self.client.get(self.url('enhanced'), headers=self.headers)
+        self.assertEqual(enhanced.status_code, 200, enhanced.text)
+        np.testing.assert_array_equal(pixels(enhanced.content), 255 - pixels(cut.content))
+        self.client.get(self.url('enhanced'), headers=self.headers)
+        self.assertEqual(self.calls, 1)
+
+    def test_reading_the_page_does_not_enhance_the_same_picture_again(self):
+        cut = self.client.get(self.url('processed'), headers=self.headers).content
+        first = self.client.get(self.url('enhanced'), headers=self.headers).content
+        art = self.store.put_artifact(self.doc, 'rectified', cut, 'image/png', 1, 1)
+        ir = {'pages': [{'page_id': self.page, 'page_index': 0, 'status': 'ready',
+                         'selected': {'artifact_id': art['id']}, 'original': {'artifact_id': art['id']}}]}
+        self.store.create_revision(self.doc, None, ir, self.store.get_document(self.doc)['owner_id'])
+        self.assertEqual(self.client.get(self.url('enhanced'), headers=self.headers).content, first)
+        self.assertEqual(self.calls, 1)
+
+    def test_failed_page_says_so(self):
         self.processed(status='failed')
         response = self.client.get(self.url('enhanced'), headers=self.headers)
         self.assertEqual(response.status_code, 409)

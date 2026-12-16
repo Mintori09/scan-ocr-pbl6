@@ -119,31 +119,41 @@ class JobRepository {
     _partial = partial;
   }
 
+  /// Upload and prepare without reading, so the server's pictures of the pages can be shown first (APP-FLOW-02).
+  /// [run] later skips what was already sent.
+  Future<void> send(List<PageImage> pages, {String title = 'Bản quét'}) => _send(pages, title: title).drain<void>();
+
+  Stream<JobViewState> _send(List<PageImage> pages, {String title = 'Bản quét'}) async* {
+    yield const JobViewState(JobStage.uploading);
+    if (_documentId == null) {
+      _documentId = await api.createDocument(title);
+      _save();
+    }
+    for (var i = 0; i < pages.length; i++) {
+      if (_uploaded.contains(i)) continue;
+      final page = pages[i];
+      final key = _pageKeys.putIfAbsent(i, newIdempotencyKey);
+      _save();                                    // the key is on disk before the request leaves
+      final ids = await api.uploadPage(_documentId!, page.bytes, page.name, page.mime, idempotencyKey: key);
+      _pageIds[i] = ids.single;
+      _uploaded.add(i);
+      _save();
+      yield JobViewState(JobStage.uploading, progress: (10 * (i + 1) / pages.length).round());
+    }
+    for (var i = 0; i < pages.length; i++) {
+      final page = pages[i];
+      if (_prepared.contains(i) || (page.corners == null && page.rotation == 0)) continue;
+      await api.setPrepare(_documentId!, _pageIds[i]!, corners: page.corners, outline: page.outline, rotation: page.rotation);
+      _prepared.add(i);
+      _save();
+    }
+  }
+
   /// Upload every page not yet uploaded (same keys on resend), then process and export.
   Stream<JobViewState> run(List<PageImage> pages, {String title = 'Bản quét'}) async* {
     try {
-      yield const JobViewState(JobStage.uploading);
-      if (_documentId == null) {
-        _documentId = await api.createDocument(title);
-        _save();
-      }
-      for (var i = 0; i < pages.length; i++) {
-        if (_uploaded.contains(i)) continue;
-        final page = pages[i];
-        final key = _pageKeys.putIfAbsent(i, newIdempotencyKey);
-        _save();                                    // the key is on disk before the request leaves
-        final ids = await api.uploadPage(_documentId!, page.bytes, page.name, page.mime, idempotencyKey: key);
-        _pageIds[i] = ids.single;
-        _uploaded.add(i);
-        _save();
-        yield JobViewState(JobStage.uploading, progress: (10 * (i + 1) / pages.length).round());
-      }
-      for (var i = 0; i < pages.length; i++) {
-        final page = pages[i];
-        if (_prepared.contains(i) || (page.corners == null && page.rotation == 0)) continue;
-        await api.setPrepare(_documentId!, _pageIds[i]!, corners: page.corners, outline: page.outline, rotation: page.rotation);
-        _prepared.add(i);
-        _save();
+      await for (final state in _send(pages, title: title)) {
+        yield state;
       }
       if (!_qualityChecked) {
         yield const JobViewState(JobStage.checkingQuality, progress: 15);

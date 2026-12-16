@@ -69,6 +69,7 @@ class DocScanApp extends StatelessWidget {
             saved: saved,
             autoExport: export,
             resume: resume != null,
+            askEnhance: saved == null && resume == null,
           ),
         ),
       );

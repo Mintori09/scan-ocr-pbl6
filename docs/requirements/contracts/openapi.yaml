@@ -1540,7 +1540,7 @@ paths:
     get:
       operationId: getdocuments_document_id_pages_page_id_images_stage
       summary: Ảnh trang sau một bước xử lý
-      description: 'APP-PREP-01. processed = page cut, flattened and turned, as read by OCR; enhanced = the same page after the scan enhancement, as in the PNG/JPG export (computed on first request, can take tens of seconds on CPU). Owner only; scopes: U'
+      description: 'APP-PREP-01. processed = page cut, flattened and turned, as read by OCR; enhanced = the same page after the scan enhancement, as in the PNG/JPG export (computed on first request, can take tens of seconds on CPU). Both steps also work before the page has been read (APP-FLOW-02). Owner only; scopes: U'
       security:
       - sessionCookie: []
       - deviceBearer: []

@@ -26,12 +26,15 @@ String describeProcessing(PageInfo page) => [
 class ProcessedScreen extends StatefulWidget {
   const ProcessedScreen(
       {super.key, required this.api, required this.documentId, required this.originals,
-      required this.store, required this.stage});
+      required this.store, required this.stage, this.nextLabel});
   final ScanApi api;
   final String documentId;
   final List<PageImage> originals;
   final ScanStore store;
   final Future<String> Function(String name, List<int> bytes) stage;   // a temporary file for the system save dialog
+
+  /// Shown before the page is read (APP-FLOW-02): opens on the enhanced picture and pops true when tapped.
+  final String? nextLabel;
 
   @override
   State<ProcessedScreen> createState() => _ProcessedScreenState();
@@ -39,7 +42,7 @@ class ProcessedScreen extends StatefulWidget {
 
 class _ProcessedScreenState extends State<ProcessedScreen> {
   int _page = 0;
-  String _step = 'original';
+  late String _step = widget.nextLabel == null ? 'original' : 'enhanced';
   Future<List<PageInfo>>? _pages;
   final _images = <String, Future<Uint8List>>{};
 
@@ -149,7 +152,7 @@ class _ProcessedScreenState extends State<ProcessedScreen> {
             ),
             const SizedBox(height: 10),
             Expanded(child: Center(child: _content())),
-            if (_step == 'processed')
+            if (_step == 'processed' && widget.nextLabel == null)
               FutureBuilder<List<PageInfo>>(
                 future: _info,
                 builder: (context, snapshot) => Padding(
@@ -165,6 +168,14 @@ class _ProcessedScreenState extends State<ProcessedScreen> {
                     textAlign: TextAlign.center, style: TextStyle(color: AppTheme.muted)),
               ),
             if (_step != 'original') _saveButton(),
+            if (widget.nextLabel != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(widget.nextLabel!)),
+                ),
+              ),
             if (count > 1)
               Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                 IconButton(

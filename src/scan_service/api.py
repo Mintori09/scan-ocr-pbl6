@@ -408,11 +408,12 @@ def create_app(settings: Settings | None = None, start_worker: bool = True, proc
         revision_id = store.get_document(document_id)['current_revision_id']
         ir = store.get_revision(revision_id)['ir'] if revision_id else {}
         page = next((p for p in ir.get('pages', []) if p.get('page_id') == page_id), None)
-        if page is None:
-            raise ApiProblem(409, 'STATE_CONFLICT', 'Trang chưa được xử lý.')
-        if page.get('status') == 'failed':
+        if page is None:                                        # not read yet: cut and turn it now
+            artifact_id = processor.preview_page(document_id, store.get_page(page_id))
+        elif page.get('status') == 'failed':
             raise ApiProblem(409, 'STATE_CONFLICT', 'Trang này xử lý lỗi nên không có ảnh đã xử lý.')
-        artifact_id = page['selected']['artifact_id']
+        else:
+            artifact_id = page['selected']['artifact_id']
         art = (processor.scan_view(document_id, artifact_id) if stage == 'enhanced'
                else store.get_artifact(artifact_id))
         return Response(store.read_artifact(art['id']), media_type=art['mime'])
