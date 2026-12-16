@@ -71,6 +71,8 @@ class RecognizedLine {
         lineId = j['line_id'] as String? ?? '',
         text = j['text'] as String? ?? '',
         confidence = _score(j['confidence']),
+        paragraph = j['paragraph'] as String?,
+        keepLine = j['keep_line'] == true,
         bbox = _box(j['bbox']),
         pageWidth = (j['page_width'] as num?)?.toDouble(),
         pageHeight = (j['page_height'] as num?)?.toDouble(),
@@ -82,6 +84,8 @@ class RecognizedLine {
   final String lineId;
   final String text;
   final double? confidence;
+  final String? paragraph; // lines Word joins share it; null from an older server and in table cells
+  final bool keepLine; // code: keep the break after this line
   final List<double> bbox;
   final double? pageWidth;
   final double? pageHeight;

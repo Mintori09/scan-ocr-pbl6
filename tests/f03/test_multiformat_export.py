@@ -114,6 +114,20 @@ class MultiFormatExportTests(unittest.TestCase):
         self.assertEqual(lines[0]['page_height'], 420)
         self.assertEqual(lines[1]['text'], 'Dòng văn bản thứ nhất.')
 
+    def test_recognized_lines_say_which_paragraph_they_belong_to(self):
+        """The app's paragraph tab joins the lines Word joins; a code block keeps its line breaks; table cells are
+        drawn as a table, so they carry no paragraph."""
+        ir = sample_ir()
+        elements = ir['pages'][0]['elements']
+        elements[1]['style'] = {'keep_lines': True}
+        lines = recognized_lines(ir)
+        self.assertEqual(lines[0]['paragraph'], elements[0]['element_id'])
+        self.assertEqual({l.get('paragraph') for l in lines if l.get('keep_line')}, {elements[1]['element_id']})
+        cells = {c_line['line_id'] for e in elements if e['kind'] == 'table' for c in e['table']['cells']
+                 for c_line in c.get('lines') or []}
+        self.assertTrue(cells)
+        self.assertFalse([l for l in lines if l['line_id'] in cells and 'paragraph' in l])
+
     def test_markdown_export_job(self):
         settings, _ = temp_settings(profile_overrides={'scan': {'enhance': 'raw'}})
         store = Store(settings)

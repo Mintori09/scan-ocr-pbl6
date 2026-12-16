@@ -20,7 +20,7 @@ class RecognizedDetailsView extends StatefulWidget {
 }
 
 class _RecognizedDetailsViewState extends State<RecognizedDetailsView> {
-  static const _tabs = ['Ảnh gốc', 'Văn bản', 'Chi tiết'];
+  static const _tabs = ['Ảnh gốc', 'Văn bản', 'Đoạn văn', 'Chi tiết'];
   final _anchor = GlobalKey();
   int _tab = 0;
   int _page = 0;
@@ -62,7 +62,8 @@ class _RecognizedDetailsViewState extends State<RecognizedDetailsView> {
         const SizedBox(height: 12),
         if (_tab == 0) ..._imageTab(),
         if (_tab == 1) ..._textTab(),
-        if (_tab == 2) ..._tableTab(),
+        if (_tab == 2) ..._paragraphTab(),
+        if (_tab == 3) ..._tableTab(),
         if (widget.lines.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
@@ -137,7 +138,7 @@ class _RecognizedDetailsViewState extends State<RecognizedDetailsView> {
         pageIndex: _page,
         selected: selected,
         onSelect: (line) => setState(() => _selected = line),
-        onDetails: (line) => _open(2, line),
+        onDetails: (line) => _open(3, line),
       ),
     ];
   }
@@ -150,7 +151,7 @@ class _RecognizedDetailsViewState extends State<RecognizedDetailsView> {
         children: [
           Text('Thứ tự đọc (${widget.lines.length} dòng)', style: const TextStyle(color: AppTheme.muted)),
           TextButton.icon(
-            onPressed: _copy,
+            onPressed: () => _copy(_blocks().map((b) => b.$2 == null ? b.$1.text : _tableText(b.$2!)), '\n'),
             icon: const Icon(Icons.copy, size: 18),
             label: const Text('Sao chép'),
           ),
@@ -182,6 +183,51 @@ class _RecognizedDetailsViewState extends State<RecognizedDetailsView> {
     }
   }
 
+  /// The reading order with each paragraph's lines joined as in the Word file; a table stays a table.
+  Iterable<(String, RecognizedLine, TableBlock?)> _paragraphs() sync* {
+    var text = '';
+    RecognizedLine? first, last;
+    for (final (line, table) in _blocks()) {
+      final joins = table == null &&
+          last != null && line.paragraph != null &&
+          line.paragraph == last.paragraph && line.pageIndex == last.pageIndex;
+      if (joins) {
+        text += '${last.keepLine ? '\n' : ' '}${line.text}';
+      } else {
+        if (first != null) yield (text, first, null);
+        first = null;
+        if (table == null) {
+          first = line;
+          text = line.text;
+        } else {
+          yield (_tableText(table), line, table);
+        }
+      }
+      last = table == null ? line : null;
+    }
+    if (first != null) yield (text, first, null);
+  }
+
+  List<Widget> _paragraphTab() => [
+    if (widget.lines.isNotEmpty)
+      Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: () => _copy(_paragraphs().map((p) => p.$1), '\n\n'),
+          icon: const Icon(Icons.copy, size: 18),
+          label: const Text('Sao chép'),
+        ),
+      ),
+    for (final (text, line, table) in _paragraphs())
+      if (table == null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 14),
+          child: Text(text, style: const TextStyle(fontSize: 16, height: 1.5)),
+        )
+      else
+        TableGrid(table: table, selectedLineId: null, onTap: (_) => _open(0, line)),
+  ];
+
   static String _tableText(TableBlock table) {
     final rows = <int, List<TableCellBlock>>{};
     for (final cell in table.cells) {
@@ -193,11 +239,8 @@ class _RecognizedDetailsViewState extends State<RecognizedDetailsView> {
     ].join('\n');
   }
 
-  Future<void> _copy() async {
-    final fullText = _blocks()
-        .map((b) => b.$2 == null ? b.$1.text : _tableText(b.$2!))
-        .where((t) => t.isNotEmpty)
-        .join('\n');
+  Future<void> _copy(Iterable<String> blocks, String between) async {
+    final fullText = blocks.where((t) => t.isNotEmpty).join(between);
     try {
       await Clipboard.setData(ClipboardData(text: fullText));
       if (mounted) {

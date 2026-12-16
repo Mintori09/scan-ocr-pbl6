@@ -5524,6 +5524,12 @@ components:
                   source_width: [source_polygon, source_height]
                   source_height: [source_polygon, source_width]
                 properties:
+                  paragraph:
+                    type: string
+                    description: Lines that Word joins into one paragraph share this id. Absent for table cells.
+                  keep_line:
+                    type: boolean
+                    description: The line break after this line is kept (code block).
                   source_polygon:
                     $ref: ./document_ir.schema.json#/$defs/line/properties/source_polygon
                   source_width:

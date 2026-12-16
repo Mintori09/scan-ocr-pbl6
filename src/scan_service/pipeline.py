@@ -51,11 +51,15 @@ def recognized_lines(ir: dict) -> list:
     for page in sorted(ir.get('pages', []), key=lambda p: p.get('page_index', 0)):
         pw, ph = page.get('width_px'), page.get('height_px')
         for element in page.get('elements') or []:
+            block = {}                  # lines Word joins into one paragraph share it; table cells have none
             if element.get('kind') == 'table' and element.get('table'):
                 cells = sorted(element['table'].get('cells') or [], key=lambda c: (c.get('row', 0), c.get('col', 0)))
                 lines = [l for cell in cells for l in (cell.get('lines') or [])]
             else:
                 lines = element.get('lines') or []
+                block = {'paragraph': element['element_id']}
+                if (element.get('style') or {}).get('keep_lines'):
+                    block['keep_line'] = True
             for line in lines:
                 text = line.get('text_corrected') or line.get('text_raw', '')
                 source = {}
@@ -70,6 +74,7 @@ def recognized_lines(ir: dict) -> list:
                     'bbox': line.get('bbox'),
                     'page_width': pw,
                     'page_height': ph,
+                    **block,
                     **source,
                 })
     return out
