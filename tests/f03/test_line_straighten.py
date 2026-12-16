@@ -125,5 +125,61 @@ class RetryPadTests(unittest.TestCase):
         self.assertEqual(calls, [1])
 
 
+class Reads(recognizer_adapter.Recognizer):
+    """Records every crop; answers come from `answer(crop)`."""
+
+    def __init__(self, answer):
+        self.answer, self.crops = answer, []
+
+    def _read_crops(self, crops):
+        self.crops += crops
+        return [self.answer(c) for c in crops]
+
+
+class ShadowedPaperTests(unittest.TestCase):
+    """TABLE-03: VietOCR stops at a shadow edge ("1. H" for a whole line); a crop on dark paper is read with its
+    lighting evened out. Lit paper is read as it is."""
+    POLY = [[10, 10], [390, 10], [390, 50], [10, 50]]
+
+    def read(self, paper):
+        img = np.full((60, 400, 3), paper, np.uint8)
+        img[25:35, 30:200] = paper // 4                          # ink
+        probe = Reads(lambda c: ('text', 0.95))
+        probe.read_polys(img, [self.POLY], pad=0.0)
+        return img, probe.crops[0]
+
+    def test_dark_paper_is_brightened_before_reading(self):
+        img, seen = self.read(90)
+        self.assertGreater(np.median(seen), 200)
+        self.assertLess(seen.min(), 120)                        # the ink stays dark
+        self.assertEqual(int(img[0, 0, 0]), 90)                 # the page itself is not changed
+
+    def test_lit_paper_is_read_as_it_is(self):
+        img, seen = self.read(200)
+        self.assertEqual(int(np.median(seen)), 200)
+
+
+class TightReadTests(unittest.TestCase):
+    """TABLE-03: on a curved line the padded box takes in the neighbouring line; an unsure read is tried again
+    without the pad and the surer one is kept."""
+    POLY = [[20, 40], [380, 40], [380, 80], [20, 80]]
+
+    def read(self, padded, tight):
+        probe = Reads(lambda c: padded if c.shape[0] > 41 else tight)
+        out = probe.read_polys(np.full((120, 400, 3), 255, np.uint8), [self.POLY], pad=0.15)
+        return out[0], len(probe.crops)
+
+    def test_surer_tight_read_replaces_an_unsure_one(self):
+        self.assertEqual(self.read(('garbled words', 0.75), ('the real line', 0.92)), (('the real line', 0.92), 2))
+
+    def test_kept_when_not_clearly_surer_or_when_text_is_lost(self):
+        for tight in (('the real line', 0.77), ('the', 0.99)):
+            self.assertEqual(self.read(('garbled words', 0.75), tight)[0], ('garbled words', 0.75))
+
+    def test_sure_and_very_short_reads_are_not_read_again(self):
+        for padded in (('a sure line', 0.95), ('1', 0.5)):
+            self.assertEqual(self.read(padded, ('I', 0.99)), (padded, 1))
+
+
 if __name__ == '__main__':
     unittest.main()

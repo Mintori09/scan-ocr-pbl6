@@ -3,8 +3,10 @@
 The protocol tests talk to tests/f03/fake_text_det_worker.py (a stand-in process that lives only in the tests).
 The real worker test needs .venv-paddle and the pinned weights and skips with a reason otherwise.
 """
+import io
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import cv2
@@ -21,6 +23,20 @@ DET_DIR = ROOT / 'models/text_det/PP-OCRv5_server_det'
 
 def fake(*args):
     return td.TextDetector(python=sys.executable, script=FAKE, model_dir=DET_DIR, extra_args=args, timeout=20)
+
+
+class WorkerSettingsTests(unittest.TestCase):
+    def test_box_threshold_keeps_curved_lines(self):
+        """TABLE-03: the model's 0.6 drops a bent or slanted line (its box is mostly paper)."""
+        stub, stdout = mock.MagicMock(), sys.stdout
+        try:
+            import text_det_worker as worker                  # importing redirects stdout
+        finally:
+            sys.stdout = stdout
+        with mock.patch.dict(sys.modules, {'paddleocr': stub}), mock.patch.object(sys, 'argv', ['w', '--model-dir', 'x']), \
+                mock.patch.object(sys, 'stdin', io.StringIO('')), mock.patch.object(worker, 'reply'):
+            worker.main()
+        self.assertEqual(stub.TextDetection.call_args.kwargs['box_thresh'], 0.4)
 
 
 class ProtocolTests(unittest.TestCase):

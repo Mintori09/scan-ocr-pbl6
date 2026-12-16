@@ -53,6 +53,22 @@ def sequence_confidence(tokens_row, probs_row):
     return round(float(np.mean(values)), 4) if values else None
 
 
+# TABLE-03, exploratory (15 demo pages, outputs/f03/table03/ab): VietOCR stops at a shadow edge inside a line, and
+# the line pad pulls a neighbour into a curved line's box.
+DARK_PAPER = 110          # grey level of the darkest paper in a crop below which its lighting is evened out
+UNSURE, SURER = 0.9, 0.05  # an unsure read is tried without the pad and replaced only by a clearly surer one
+
+
+def _even_light(crop):
+    """BGR line crop -> the same crop, or its grey version divided by the paper brightness when it lies in shadow."""
+    import cv2
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    paper = cv2.GaussianBlur(cv2.dilate(gray, np.ones((7, 7), np.uint8)), (0, 0), max(5, gray.shape[0] / 6))
+    if np.percentile(paper, 5) >= DARK_PAPER:
+        return crop
+    return cv2.cvtColor(cv2.divide(gray, paper, scale=235), cv2.COLOR_GRAY2BGR)
+
+
 class Recognizer:
     def __init__(self, device: str = 'cpu', fast_default: bool = False, batch: int = 16, deployed=None):
         if deployed is None:
@@ -108,7 +124,9 @@ class Recognizer:
         straighten (T092): a bent line is straightened inside its crop first (adapters/line_straighten).
         retry_pad (T094): a read with no letter or digit (VietOCR gives '-' for a nearly square one-character
         crop such as a table digit) is read once more with this wider pad; the new read replaces it only when
-        it holds a letter or digit."""
+        it holds a letter or digit.
+        TABLE-03: a crop on dark paper is read with its lighting evened out; an unsure read of three or more letters
+        is tried without the pad (see UNSURE)."""
         import cv2
         from .text_detector import poly_crop
         from .line_straighten import straighten_line
@@ -117,20 +135,26 @@ class Recognizer:
             out = []
             for poly in chosen:
                 crop = poly_crop(img_bgr, poly, margin)
+                if crop is not None:
+                    crop = _even_light(crop)
                 if crop is not None and straighten:
                     crop, _ = straighten_line(crop)
                 out.append(None if crop is None else cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
             return out
         crops = crops_for(polys, pad)
         result = self._read_crops(crops)
-        if retry_pad is None:
-            return result
-        readable = lambda text: any(ch.isalnum() for ch in text)
-        again = [k for k, (text, _c) in enumerate(result) if crops[k] is not None and not readable(text)]
-        if again:
-            for k, read in zip(again, self._read_crops(crops_for([polys[k] for k in again], retry_pad))):
-                if readable(read[0]):
-                    result[k] = read
+        letters = lambda text: sum(ch.isalnum() for ch in text)
+        if retry_pad is not None:
+            again = [k for k, (text, _c) in enumerate(result) if crops[k] is not None and not letters(text)]
+            if again:
+                for k, read in zip(again, self._read_crops(crops_for([polys[k] for k in again], retry_pad))):
+                    if letters(read[0]):
+                        result[k] = read
+        unsure = [k for k, (text, c) in enumerate(result) if pad and c is not None and c < UNSURE and letters(text) >= 3]
+        if unsure:
+            for k, (text, c) in zip(unsure, self._read_crops(crops_for([polys[k] for k in unsure], 0.0))):
+                if c is not None and c >= result[k][1] + SURER and letters(text) >= .8 * letters(result[k][0]):
+                    result[k] = (text, c)
         return result
 
     def _read_crops(self, crops):
