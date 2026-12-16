@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../api/client.dart';
+import '../library/scan_store.dart';
 import '../quality/quality_banner.dart';
 import '../theme/app_theme.dart';
 import 'job_repository.dart';
@@ -23,10 +24,14 @@ String describeProcessing(PageInfo page) => [
     ].join(' · ');
 
 class ProcessedScreen extends StatefulWidget {
-  const ProcessedScreen({super.key, required this.api, required this.documentId, required this.originals});
+  const ProcessedScreen(
+      {super.key, required this.api, required this.documentId, required this.originals,
+      required this.store, required this.stage});
   final ScanApi api;
   final String documentId;
   final List<PageImage> originals;
+  final ScanStore store;
+  final Future<String> Function(String name, List<int> bytes) stage;   // a temporary file for the system save dialog
 
   @override
   State<ProcessedScreen> createState() => _ProcessedScreenState();
@@ -48,6 +53,27 @@ class _ProcessedScreenState extends State<ProcessedScreen> {
         _images.remove('$_page/$_step');
       });
 
+  bool _saving = false;
+
+  /// The picture on screen, copied where the user chooses (Android's document picker).
+  Future<void> _save() async {
+    final page = _page, step = _step;
+    setState(() => _saving = true);
+    String? message;
+    try {
+      final bytes = await _image(page, step);
+      final format = bytes.length > 1 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? 'jpg' : 'png';
+      final path = await widget.stage('scan-${widget.documentId}.$format', bytes);
+      final written = await widget.store.exportCopy(path, 'Trang ${page + 1} ${_steps[step]!.toLowerCase()}.$format');
+      if (written) message = 'Đã lưu ảnh.';
+    } catch (error) {
+      message = error is ScanStoreException ? error.message : _error(error);
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (message != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   String _error(Object error) {
     if (error is ApiProblem && (error.status == 404 || error.status == 410)) {
       return 'Bản xử lý trên máy chủ đã hết hạn.';
@@ -59,6 +85,21 @@ class _ProcessedScreenState extends State<ProcessedScreen> {
   Widget _picture(Uint8List bytes) => InteractiveViewer(
         maxScale: 6,
         child: Image.memory(bytes, fit: BoxFit.contain, gaplessPlayback: true),
+      );
+
+  Widget _saveButton() => FutureBuilder<Uint8List>(
+        key: ValueKey('save/$_page/$_step'),
+        future: _image(_page, _step),
+        builder: (context, snapshot) => snapshot.hasData
+            ? Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: FilledButton.icon(
+                  onPressed: _saving ? null : _save,
+                  icon: const Icon(Icons.save_alt),
+                  label: const Text('Lưu ảnh'),
+                ),
+              )
+            : const SizedBox.shrink(),
       );
 
   Widget _content() {
@@ -123,6 +164,7 @@ class _ProcessedScreenState extends State<ProcessedScreen> {
                 child: Text('Ảnh này dùng khi xuất PNG, JPG và PDF. Chữ được đọc trên ảnh đã làm phẳng.',
                     textAlign: TextAlign.center, style: TextStyle(color: AppTheme.muted)),
               ),
+            if (_step != 'original') _saveButton(),
             if (count > 1)
               Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                 IconButton(

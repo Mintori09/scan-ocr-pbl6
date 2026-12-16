@@ -1,16 +1,29 @@
 // APP-PREP-01: the result screen shows each processing step of a page. The fake server is only in the HTTP layer.
 import 'package:docscan/jobs/processed_view.dart';
+import 'package:docscan/library/scan_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'job_screen_test.dart' as flow;
 
+class Copies extends ScanStore {
+  final saved = <String>[];
+  @override
+  Future<bool> exportCopy(String path, String suggestedName) async {
+    saved.add('$path -> $suggestedName');
+    return true;
+  }
+}
+
 void main() {
+  late Copies store;
   Future<List<String>> open(WidgetTester tester, {bool failImages = false}) async {
     final seen = <String>[];
-    final api = flow.repo(flow.fakeServer(processStates: flow.doneStates, seen: seen, imageError: failImages)).api;
+    final repo = flow.repo(flow.fakeServer(processStates: flow.doneStates, seen: seen, imageError: failImages));
+    store = Copies();
     await tester.pumpWidget(MaterialApp(
-        home: ProcessedScreen(api: api, documentId: flow.docId, originals: [flow.pageImage])));
+        home: ProcessedScreen(
+            api: repo.api, documentId: flow.docId, originals: [flow.pageImage], store: store, stage: repo.save)));
     await tester.pumpAndSettle();
     return seen;
   }
@@ -29,6 +42,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(seen.where((s) => s.contains('/images/')), ['GET $image/processed', 'GET $image/enhanced']);
     expect(find.byType(Image), findsOneWidget);
+  });
+
+  testWidgets('the cut and the enhanced picture can be saved to the phone', (tester) async {
+    await open(tester);
+    expect(find.text('Lưu ảnh'), findsNothing, reason: 'the original is already a file on the phone');
+    await tester.tap(find.text('Nâng chất lượng'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lưu ảnh'));
+    await tester.pumpAndSettle();
+    expect(store.saved, ['/docs/scan-${flow.docId}.png -> Trang 1 nâng chất lượng.png']);
+    expect(find.text('Đã lưu ảnh.'), findsOneWidget);
   });
 
   testWidgets('a server error is shown with a retry', (tester) async {

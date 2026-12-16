@@ -10,6 +10,7 @@ import 'package:docscan/crop/quad.dart';
 import 'package:docscan/jobs/job_repository.dart';
 import 'package:docscan/jobs/job_screen.dart';
 import 'package:docscan/jobs/processed_view.dart';
+import 'package:docscan/library/scan_store.dart';
 import 'package:docscan/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -152,7 +153,8 @@ void main() {
   testWidgets('07 processing steps', (tester) async {
     phone(tester);
     final api = flow.repo(flow.fakeServer(processStates: flow.doneStates, seen: <String>[])).api;
-    await tester.pumpWidget(frame(ProcessedScreen(api: api, documentId: flow.docId, originals: pages)));
+    await tester.pumpWidget(frame(ProcessedScreen(
+        api: api, documentId: flow.docId, originals: pages, store: ScanStore(), stage: (name, bytes) async => name)));
     await tester.tap(find.text('Cắt và làm phẳng'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => precacheImage(tester.widget<Image>(find.byType(Image)).image, tester.element(find.byType(ProcessedScreen))));

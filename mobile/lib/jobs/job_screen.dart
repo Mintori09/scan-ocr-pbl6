@@ -290,7 +290,9 @@ class _JobScreenState extends State<JobScreen> {
             OutlinedButton.icon(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) =>
-                    ProcessedScreen(api: _repo.api, documentId: _repo.documentId!, originals: widget.pages),
+                    ProcessedScreen(
+                    api: _repo.api, documentId: _repo.documentId!, originals: widget.pages,
+                    store: _store, stage: _repo.save),
               )),
               icon: const Icon(Icons.auto_fix_high),
               label: const Text('Xem ảnh đã xử lý'),
