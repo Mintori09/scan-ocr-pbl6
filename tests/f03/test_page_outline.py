@@ -75,6 +75,20 @@ class OutlineTests(unittest.TestCase):
             off = np.abs((edge - a) @ np.array([-d[1], d[0]]))
             self.assertLess(off.max(), 0.01 * np.linalg.norm(b - a))
 
+    def test_wedge_shaped_paper_is_not_a_page(self):
+        """Open book under a lamp: the bright patch is a wedge (one side ~10x its opposite), not a sheet seen in
+        perspective; cutting along it threw away most of the page on 4 of 30 demo photos (top/bottom ratio 0.03-0.44)."""
+        from .test_page_detect import place
+        wedge = [[620, 300], [760, 300], [1250, 1700], [250, 1700]]
+        edges, info = page_detect.detect_outline(place(desk(), printed_page(), wedge))
+        self.assertIsNone(edges, info)
+        self.assertEqual(info['reason'], 'not_page_shape')
+
+    def test_tilted_page_keeps_its_outline(self):
+        edges, info = page_detect.detect_outline(page_detect_photo())
+        self.assertIsNotNone(edges, info)
+        self.assertGreaterEqual(info['opposite'], page_detect.MIN_OPPOSITE)
+
     def test_untrusted_page_gives_no_outline(self):
         edges, info = page_detect.detect_outline(desk(seed=2))
         self.assertIsNone(edges)

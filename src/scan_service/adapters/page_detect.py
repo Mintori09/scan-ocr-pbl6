@@ -26,6 +26,7 @@ EDGE_POINTS = 9          # T091: points per edge, corners included
 EDGE_DEGREE = 3
 EDGE_MAX_OFFSET = 0.08   # share of the edge length
 CORNER_SNAP = 0.05       # share of the quad diagonal
+MIN_OPPOSITE = 0.5       # shorter / longer of each pair of opposite sides; a sheet in perspective stays above it
 
 
 def order_corners(quad) -> np.ndarray:
@@ -203,9 +204,21 @@ def detect_outline(img_bgr: np.ndarray, n: int = EDGE_POINTS):
     contours, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     contour = max(contours, key=cv2.contourArea).reshape(-1, 2).astype(np.float64)
     corners = snap_corners(quad, contour)
+    info['opposite'] = round(opposite_ratio(corners), 3)
+    if info['opposite'] < MIN_OPPOSITE:
+        # a lamp-lit wedge of an open book, not the sheet: 4 of 30 demo photos (0.03-0.44, good ones >= 0.67)
+        info['reason'] = 'not_page_shape'
+        return None, info
     edges = [edge_curve(contour, corners[i], corners[(i + 1) % 4], n) / scale for i in range(4)]
     info['bend'] = round(max(_bend(e) for e in edges), 4)
     return edges, info
+
+
+def opposite_ratio(quad) -> float:
+    """min over both pairs of opposite sides of shorter / longer (1 for a rectangle)."""
+    q = np.asarray(quad, np.float64)
+    side = [float(np.linalg.norm(q[(i + 1) % 4] - q[i])) for i in range(4)]
+    return min(min(side[0], side[2]) / max(side[0], side[2], 1e-9), min(side[1], side[3]) / max(side[1], side[3], 1e-9))
 
 
 def _bend(edge):
