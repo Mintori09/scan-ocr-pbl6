@@ -41,6 +41,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ProcessedScreen), findsOneWidget);
     expect(find.text('Lưu ảnh'), findsOneWidget);
+    expect(find.textContaining('Chữ sẽ được đọc trên ảnh này'), findsOneWidget);
+    expect(find.textContaining('ảnh đã làm phẳng'), findsNothing);
     expect(first(seen, '/images/enhanced'), isNonNegative);
     expect(first(seen, '/jobs'), -1, reason: 'not read yet');
     await tester.tap(find.text('Nhận diện văn bản'));

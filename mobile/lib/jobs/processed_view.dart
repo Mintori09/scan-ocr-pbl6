@@ -162,9 +162,9 @@ class _ProcessedScreenState extends State<ProcessedScreen> {
                 ),
               ),
             if (_step == 'enhanced')
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text('Ảnh này dùng khi xuất PNG, JPG và PDF. Chữ được đọc trên ảnh đã làm phẳng.',
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('Ảnh này dùng khi xuất PNG, JPG và PDF.${widget.nextLabel == null ? '' : ' Chữ sẽ được đọc trên ảnh này.'}',
                     textAlign: TextAlign.center, style: TextStyle(color: AppTheme.muted)),
               ),
             if (_step != 'original') _saveButton(),
