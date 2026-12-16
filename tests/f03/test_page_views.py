@@ -2,12 +2,14 @@
 enhancement) so the app can show preprocessing. No model is loaded: the enhancer is a stand-in (invert)."""
 import sys
 import unittest
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 
 from .support import ROOT, png_bytes, temp_settings
+from .test_pipeline_lines import fake_lines
 from scan_service.api import create_app
 from scan_service.export.image_export import write_image_export
 
@@ -121,6 +123,60 @@ class PageImageApiTests(unittest.TestCase):
         self.assertEqual(after['items'][0]['processing'],
                          {'corners_source': 'auto', 'dewarp': 'uvdoc', 'rotation': 180, 'quality_flags': ['blur']})
         validate_api_schema('PageList', after)
+
+
+class ReadEnhancedTests(unittest.TestCase):
+    """APP-FLOW-03: the user chose the enhancement, so VietOCR reads that picture, not the flattened one."""
+
+    def read(self, **extra):
+        """Run one job on a light page -> (brightness VietOCR saw, client, urls, stored picture id)."""
+        settings, _ = temp_settings()
+        app = create_app(settings, start_worker=False)
+        self.addCleanup(app.state.jobs.processor.close)
+        client, store, processor = TestClient(app), app.state.store, app.state.jobs.processor
+        self.calls, seen = 0, []
+
+        def invert(image):
+            self.calls += 1
+            return 255 - image
+
+        class Reader:
+            checkpoint_sha256 = 'a' * 64
+
+            def read_polys(self, image, polys, *args, **kwargs):
+                seen.append(float(image.mean()))
+                return [('chữ', 0.99)] * len(polys)
+        processor.scan_enhancer = lambda: (invert, 'm4')
+        processor.orient = lambda image, matrix, prepare: (image, matrix, None)
+        processor._recognizer = Reader()
+        processor.profile['lines'] = fake_lines()
+        processor.profile['layout'] = {'tables': 'none'}
+        headers = {'Authorization': f"Bearer {client.post(f'{PREFIX}/auth/device', json={}).json()['token']}"}
+        doc = client.post(f'{PREFIX}/documents', json={'title': 'T', 'locale': 'vi-VN'}, headers=headers).json()['id']
+        ok, data = cv2.imencode('.png', np.full((200, 300, 3), 240, np.uint8))
+        page = client.post(f'{PREFIX}/documents/{doc}/sources', headers=headers,
+                           files=[('files', ('a.png', data.tobytes(), 'image/png'))]).json()['pages'][0]['id']
+        job = client.post(f'{PREFIX}/documents/{doc}/jobs', headers={**headers, 'Idempotency-Key': 'flow-00001'},
+                          json={'profile_id': 'auto-v1', **extra})
+        self.assertEqual(job.status_code, 202, job.text)
+        result = processor.process(store.get_job(job.json()['id']), Mock())
+        self.assertEqual(result['status'], 'SUCCEEDED', result)
+
+        def picture(stage):
+            response = client.get(f'{PREFIX}/documents/{doc}/pages/{page}/images/{stage}', headers=headers)
+            return float(pixels(response.content).mean())
+        return seen, picture
+
+    def test_chosen_enhancement_is_what_gets_read_and_is_not_applied_twice(self):
+        seen, picture = self.read(use_enhanced=True)
+        self.assertEqual(seen, [15.0])
+        self.assertEqual((picture('processed'), picture('enhanced')), (240.0, 15.0))
+        self.assertEqual(self.calls, 1)
+
+    def test_without_the_choice_the_flattened_page_is_read(self):
+        seen, _picture = self.read()
+        self.assertEqual(seen, [240.0])
+        self.assertEqual(self.calls, 0)
 
 
 if __name__ == '__main__':

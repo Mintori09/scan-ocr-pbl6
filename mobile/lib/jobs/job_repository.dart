@@ -66,6 +66,9 @@ class JobRepository {
   /// Called with [snapshot] whenever the request state changes, so it can be written to disk (T068).
   final void Function(Map<String, Object?> snapshot)? checkpoint;
   bool _cancelled = false;
+
+  /// APP-FLOW-03: the user chose the enhancement, so the server reads that picture.
+  bool useEnhanced = false;
   bool get cancelled => _cancelled;
 
   Map<String, Object?> snapshot() => {
@@ -74,6 +77,7 @@ class JobRepository {
     'jobKey': _jobKey,
     'revisionId': _revisionId,
     'qualityChecked': _qualityChecked,
+    'useEnhanced': useEnhanced,
     'pageKeys': {for (final e in _pageKeys.entries) '${e.key}': e.value},
     'pageIds': {for (final e in _pageIds.entries) '${e.key}': e.value},
     'uploaded': _uploaded.toList(),
@@ -87,6 +91,7 @@ class JobRepository {
     _jobKey = s['jobKey'] as String?;
     _revisionId = s['revisionId'] as String?;
     _qualityChecked = s['qualityChecked'] as bool? ?? false;
+    useEnhanced = s['useEnhanced'] as bool? ?? false;
     for (final e in ((s['pageKeys'] as Map?) ?? const {}).entries) {
       _pageKeys[int.parse(e.key as String)] = e.value as String;
     }
@@ -193,7 +198,7 @@ class JobRepository {
       _jobKey = newIdempotencyKey();
       _save();
     }
-    final job = await api.createJob(_documentId!, idempotencyKey: _jobKey!);
+    final job = await api.createJob(_documentId!, idempotencyKey: _jobKey!, useEnhanced: useEnhanced);
     _jobId = job.id;
     _save();
     yield* _follow(job);

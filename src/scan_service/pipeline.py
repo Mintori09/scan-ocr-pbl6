@@ -214,7 +214,8 @@ class Processor:
             def progress(done_weight, base=base):
                 ctx.progress(base + done_weight * (100 / len(pages)) / 100)
             try:
-                results.append(self.process_page(job['id'], page, ctx, progress))
+                results.append(self.process_page(job['id'], page, ctx, progress,
+                                                  use_enhanced=bool(job['spec'].get('use_enhanced'))))
             except PageDecodeError:
                 results.append(self.failed_page(page, 'decode_failed'))
                 user_warnings.append(DECODE_MESSAGE.format(n=page['page_index'] + 1))
@@ -525,7 +526,7 @@ class Processor:
                     'warnings': ['Không đọc được ảnh: tệp hỏng hoặc không phải JPEG/PNG. Hãy chụp lại.']}
         return {'status': 'PARTIAL' if failed else 'SUCCEEDED', 'warnings': []}
 
-    def process_page(self, job_id, page, ctx, progress):
+    def process_page(self, job_id, page, ctx, progress, use_enhanced=False):
         from .adapters import enhance as enhance_adapter
         doc_id = page['document_id']
         page_warnings = []
@@ -559,16 +560,25 @@ class Processor:
         progress(7)
         # enhance
         started = time.perf_counter()
-        mode = self.profile['enhance']['mode']
-        profile_id = enhance_adapter.profile_for(mode)
-        sha = self.lock(profile_id)['sha256'] if profile_id else None
-        tile = self.profile['enhance'].get('tile') or None
-        enhanced, record = enhance_adapter.enhance(rectified, mode, self.settings.device, self.locked, tile=tile)
-        record.update(calibrated=bool(self.profile['enhance'].get('calibrated', False)),
-                      reason=self.profile['enhance'].get('reason', ''))
+        scan_run, scan_mode = self.scan_enhancer() if use_enhanced else (None, None)
+        if scan_run is not None:     # the picture the user was shown (cached), read instead of the flattened page
+            mode, profile_id = scan_mode, enhance_adapter.profile_for(scan_mode)
+            enh_art = self.scan_view(doc_id, rect_art['id'])
+            enhanced = decode_image(self.store.read_artifact(enh_art['id']))
+            sha = self.lock(profile_id)['sha256']   # the run itself is only done once, in scan_view
+            record = {'mode': mode, 'reason': 'chosen_by_user'}
+        else:
+            mode = self.profile['enhance']['mode']
+            profile_id = enhance_adapter.profile_for(mode)
+            sha = self.lock(profile_id)['sha256'] if profile_id else None
+            tile = self.profile['enhance'].get('tile') or None
+            enhanced, record = enhance_adapter.enhance(rectified, mode, self.settings.device, self.locked, tile=tile)
+            record.update(calibrated=bool(self.profile['enhance'].get('calibrated', False)),
+                          reason=self.profile['enhance'].get('reason', ''))
         prepare['enhance'] = record
         self.store.set_prepare(page['id'], prepare)
-        enh_art = self._save(doc_id, 'enhanced', enhanced) if profile_id else rect_art
+        if scan_run is None:
+            enh_art = self._save(doc_id, 'enhanced', enhanced) if profile_id else rect_art
         self._stage(job_id, page['id'], 'enhance', started, {'mode': mode, 'model_sha': sha}, enh_art['id'])
         ctx.check_cancel()
         progress(50)
@@ -579,7 +589,10 @@ class Processor:
         page_warnings += lines_warnings
         prepare['lines'] = lines_record
         self.store.set_prepare(page['id'], prepare)
-        sel_art = enh_art if selected is enhanced else self._save(doc_id, 'selected', selected)
+        if scan_run is not None and selected is enhanced and selected.shape == rectified.shape:
+            sel_art = rect_art       # stored unenhanced, so views and exports do not enhance it a second time
+        else:   # shortcut: the projection fallback keeps the deskewed enhanced page; PNG export enhances it again
+            sel_art = enh_art if selected is enhanced else self._save(doc_id, 'selected', selected)
         self._stage(job_id, page['id'], 'lines', started, lines_record, sel_art['id'])
         ctx.check_cancel()
         progress(58)
@@ -610,7 +623,8 @@ class Processor:
             table_image = cv2.warpPerspective(rectified, deskew_matrix, (w, h), borderValue=(255, 255, 255))
         if self.layout_config().get('mode') == 'model':
             tables, found, layout_record, lines = self.find_page_structure(
-                table_image, selected, lines, polys, alt_image=self.second_table_image(selected, enhanced, table_image))
+                table_image, selected, lines, polys, alt_image=self.second_table_image(selected, enhanced, table_image,
+                                                        reading_enhanced=scan_run is not None))
             page_warnings += layout_record.pop('warnings', [])
         else:
             tables, layout_record = self.find_page_tables(table_image, lines)
@@ -684,10 +698,10 @@ class Processor:
             self._scan_views[key] = art['id']
             return art
 
-    def second_table_image(self, selected, enhanced, table_image):
+    def second_table_image(self, selected, enhanced, table_image, reading_enhanced=False):
         """T097/T098: a function giving the image for a second cell search, so the image is made only when needed.
         Reading on the enhanced page -> that page; reading on the raw page -> its scan enhancement."""
-        if self.profile['enhance']['mode'] != 'raw':
+        if reading_enhanced or self.profile['enhance']['mode'] != 'raw':
             return (lambda: selected) if table_image is not selected else None
         run, _mode = self.scan_enhancer()
         return None if run is None else (lambda: run(selected))

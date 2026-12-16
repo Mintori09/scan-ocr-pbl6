@@ -332,9 +332,9 @@ class ScanApi {
   Future<QualityInfo> getQuality(String documentId, String pageId) async =>
       QualityInfo.fromJson(await _json('GET', '/documents/$documentId/pages/$pageId/quality', 200));
 
-  Future<JobInfo> createJob(String documentId, {required String idempotencyKey}) async => JobInfo.fromJson(
+  Future<JobInfo> createJob(String documentId, {required String idempotencyKey, bool useEnhanced = false}) async => JobInfo.fromJson(
       await _json('POST', '/documents/$documentId/jobs', 202,
-          body: {'profile_id': 'auto-v1'}, idempotencyKey: idempotencyKey));
+          body: {'profile_id': 'auto-v1', if (useEnhanced) 'use_enhanced': true}, idempotencyKey: idempotencyKey));
 
   Future<JobInfo> getJob(String jobId) async => JobInfo.fromJson(await _json('GET', '/jobs/$jobId', 200));
 

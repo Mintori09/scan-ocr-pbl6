@@ -62,7 +62,7 @@ class _JobScreenState extends State<JobScreen> {
         builder: (dialog) => AlertDialog(
           title: const Text('Nâng cao chất lượng ảnh?'),
           content: const Text('Ảnh sáng và rõ hơn để lưu lại. Trên máy chủ CPU việc này mất vài phút. '
-              'Chữ vẫn được đọc trên ảnh đã làm phẳng.'),
+              'Chữ sẽ được đọc trên ảnh đã nâng chất lượng.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Bỏ qua')),
             FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Nâng chất lượng')),
@@ -88,6 +88,7 @@ class _JobScreenState extends State<JobScreen> {
         if (!mounted) return;
         if (next != true) continue;
       }
+      _repo.useEnhanced = enhance;
       setState(() => _start(_repo.run(widget.pages)));
       return;
     }

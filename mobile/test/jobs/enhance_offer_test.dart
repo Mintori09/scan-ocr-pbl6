@@ -7,11 +7,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'job_screen_test.dart' as flow;
 
 void main() {
+  final jobs = <String>[];
+
   Future<List<String>> open(WidgetTester tester) async {
+    jobs.clear();
     final seen = <String>[];
     await tester.pumpWidget(MaterialApp(
         home: JobScreen(
-            repository: flow.repo(flow.fakeServer(processStates: flow.doneStates, seen: seen)),
+            repository: flow.repo(flow.fakeServer(processStates: flow.doneStates, seen: seen, jobBodies: jobs)),
             store: flow.TestPicker(),
             pages: [flow.pageImage],
             askEnhance: true)));
@@ -29,6 +32,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Hoàn tất xử lý'), findsOneWidget);
     expect(seen.where((s) => s.contains('/images/')), isEmpty);
+    expect(jobs.single, isNot(contains('use_enhanced')));
   });
 
   testWidgets('enhancing shows the picture to save first, then reads; the page is uploaded once', (tester) async {
@@ -43,6 +47,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Hoàn tất xử lý'), findsOneWidget);
     expect(seen.where((s) => s.endsWith('/sources')), hasLength(1));
+    expect(jobs.single, contains('"use_enhanced":true'), reason: 'the picture shown is the one read');
   });
 
   testWidgets('going back from the picture asks again', (tester) async {

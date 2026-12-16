@@ -45,11 +45,13 @@ Map<String, dynamic> job(String id, String status, {int progress = 0, List<Strin
 const qualityJobId = '00000000-0000-4000-8000-000000000007';
 
 MockClient fakeServer({required List<Map<String, dynamic>> processStates, required List<String> seen,
-    List<String> qualityFlags = const [], int? qualityPostStatus, List<Map<String, dynamic>>? prepareBodies, bool imageError = false, List<Object> tables = const []}) {
+    List<String> qualityFlags = const [], int? qualityPostStatus, List<Map<String, dynamic>>? prepareBodies, bool imageError = false, List<Object> tables = const [], List<String>? jobBodies}) {
+
   var poll = 0;
   return MockClient((request) async {
     final path = request.url.path.replaceFirst('/api/v1', '');
     seen.add('${request.method} $path');
+    if (path.endsWith('/jobs') && request.method == 'POST') jobBodies?.add(request.body);
     if (path != '/auth/device') {
       expect(request.headers['Authorization'], 'Bearer tok-123');
     }

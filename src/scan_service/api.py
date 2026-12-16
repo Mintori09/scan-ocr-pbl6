@@ -72,6 +72,7 @@ class JobCreate(Strict):
     profile_id: str = Field(min_length=1, max_length=128)
     page_ids: list[str] | None = None
     strict: bool | None = None
+    use_enhanced: bool | None = None        # APP-FLOW-03: read the scan-enhanced page
 
 
 class Retry(Strict):
@@ -434,10 +435,13 @@ def create_app(settings: Settings | None = None, start_worker: bool = True, proc
 
         def create():
             spec = {'page_ids': body.page_ids or [], 'strict': bool(body.strict)}
+            if body.use_enhanced:
+                spec['use_enhanced'] = True
             job = store.create_job(document_id, user, 'process', spec, profile['id'])
             jobs.submit(job['id'])
             return job_out(job)
-        stored = idempotent(user, f'jobs:{document_id}', idempotency_key, body.model_dump(), create)
+        stored = idempotent(user, f'jobs:{document_id}', idempotency_key,
+                            body.model_dump(exclude=None if body.use_enhanced else {'use_enhanced'}), create)
         return job_out(store.get_job(stored['id']))
 
     @app.get(prefix + '/jobs/{job_id}')

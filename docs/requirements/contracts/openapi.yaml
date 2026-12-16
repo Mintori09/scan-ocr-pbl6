@@ -5309,6 +5309,9 @@ components:
         page_ids: *id016
         strict: &id018
           type: boolean
+        use_enhanced:
+          type: boolean
+          description: APP-FLOW-03. OCR reads the scan-enhanced page (the 'enhanced' picture) instead of the flattened one.
       required:
       - profile_id
       additionalProperties: false
