@@ -7,11 +7,14 @@ import '../jobs/job_repository.dart';
 const maxDocumentPages = 40;
 
 class DocumentScreen extends StatefulWidget {
-  const DocumentScreen({super.key, required this.pages, required this.addPage, this.maxPages = maxDocumentPages});
+  const DocumentScreen({super.key, required this.pages, required this.addPage, this.editPage, this.maxPages = maxDocumentPages});
   final List<PageImage> pages;
 
   /// Captures or picks one more page; null when the user cancels.
   final Future<PageImage?> Function(bool camera) addPage;
+
+  /// Opens the corners of a page again; null when the user leaves without accepting.
+  final Future<PageImage?> Function(PageImage page)? editPage;
   final int maxPages;
 
   @override
@@ -29,6 +32,19 @@ class _DocumentScreenState extends State<DocumentScreen> {
     try {
       final page = await widget.addPage(camera);
       if (mounted && page != null) setState(() => _pages.add(page));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Puts a new picture in the place of [old] (taken again or re-cut).
+  Future<void> _replace(PageImage old, Future<PageImage?> Function() next) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final page = await next();
+      final at = _pages.indexOf(old);
+      if (mounted && page != null && at >= 0) setState(() => _pages[at] = page);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -61,9 +77,15 @@ class _DocumentScreenState extends State<DocumentScreen> {
                           errorBuilder: (_, __, ___) => const SizedBox(width: 44, height: 56, child: Icon(Icons.image_outlined))),
                     ),
                     title: Text('Trang ${i + 1}'),
+                    onTap: widget.editPage == null ? null : () => _replace(page, () => widget.editPage!(page)),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        IconButton(
+                          tooltip: 'Chụp lại trang ${i + 1}',
+                          icon: const Icon(Icons.camera_alt_outlined),
+                          onPressed: _busy ? null : () => _replace(page, () => widget.addPage(true)),
+                        ),
                         IconButton(
                           tooltip: 'Xóa trang ${i + 1}',
                           icon: const Icon(Icons.delete_outline),
@@ -115,7 +137,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
                   const SizedBox(height: 8),
                   FilledButton(
                     onPressed: _busy || count == 0 ? null : () => Navigator.of(context).pop(List<PageImage>.of(_pages)),
-                    child: Text('Xử lý $count trang'),
+                    child: Text('Tiếp tục ($count trang)'),
                   ),
                 ],
               ),

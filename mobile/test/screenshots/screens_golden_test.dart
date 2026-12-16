@@ -141,7 +141,6 @@ void main() {
     final draft = CaptureDraft(upload: bytes, mime: 'image/png', width: 960, height: 1280, detected: quad,
         preview: bytes, elapsedMs: 0);
     await tester.pumpWidget(frame(CropEditorScreen(draft: draft, name: 'p.png')));
-    await tester.tap(find.text('Chỉnh góc'));
     await tester.runAsync(() async {
       for (final element in find.byType(Image).evaluate()) {
         await precacheImage((element.widget as Image).image, element);

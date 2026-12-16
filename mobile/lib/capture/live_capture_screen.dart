@@ -9,12 +9,20 @@ import '../crop/crop_editor_screen.dart';
 import '../crop/crop_pipeline.dart';
 import '../crop/latency.dart';
 import '../crop/quad.dart';
+import '../documents/document_screen.dart' show maxDocumentPages;
 import '../jobs/job_repository.dart';
 import 'edge_overlay.dart';
 
+/// A shot taken as it is: the corners found on the device (null = the server finds them), adjustable later.
+PageImage pageFromDraft(CaptureDraft draft, String name) => PageImage(
+      draft.upload, draft.mime, name, corners: draft.detected?.toJson(), preview: draft.preview);
+
 class LiveCaptureScreen extends StatefulWidget {
-  const LiveCaptureScreen({super.key, required this.pageNumber, this.onGallery});
+  const LiveCaptureScreen({super.key, required this.pageNumber, this.onGallery, this.batch = false});
   final int pageNumber;
+
+  /// Shoot page after page and pop a `List<PageImage>`; otherwise one shot, the corner editor, and one [PageImage].
+  final bool batch;
   final VoidCallback? onGallery;
 
   @override
@@ -30,6 +38,7 @@ class _LiveCaptureScreenState extends State<LiveCaptureScreen> {
   bool _shooting = false;
   bool _flash = false;
   bool _changingFlash = false;
+  final _taken = <PageImage>[];
 
   @override
   void initState() {
@@ -127,6 +136,15 @@ class _LiveCaptureScreenState extends State<LiveCaptureScreen> {
       final draft = await prepareCapture(await file.readAsBytes(), 'image/jpeg');
       if (!mounted) return;
       LatencyLog.instance.cropShownMs.add(watch.elapsedMilliseconds);
+      if (widget.batch) {
+        setState(() => _taken.add(pageFromDraft(draft, 'trang-${widget.pageNumber + _taken.length}.jpg')));
+        if (_taken.length >= maxDocumentPages) {
+          Navigator.of(context).pop(_taken);
+        } else {
+          await controller.startImageStream((frame) => _onFrame(frame, controller.description.sensorOrientation));
+        }
+        return;
+      }
       final page = await Navigator.of(context).push<PageImage>(
         MaterialPageRoute(
           builder: (_) => CropEditorScreen(draft: draft, name: 'trang-${widget.pageNumber}.jpg'),
@@ -157,12 +175,17 @@ class _LiveCaptureScreenState extends State<LiveCaptureScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
-    return Scaffold(
+    return PopScope(
+      canPop: _taken.isEmpty, // leaving a batch keeps the shots already taken
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context).pop(_taken);
+      },
+      child: Scaffold(
       backgroundColor: const Color(0xff102528),
       appBar: AppBar(
         backgroundColor: const Color(0xff102528),
         foregroundColor: Colors.white,
-        title: const Text('Chụp tài liệu', style: TextStyle(color: Colors.white)),
+        title: Text(widget.batch ? 'Chụp hàng loạt' : 'Chụp ảnh đơn', style: const TextStyle(color: Colors.white)),
         actions: [
           IconButton(
             tooltip: _flash ? 'Tắt đèn flash' : 'Bật đèn flash',
@@ -206,6 +229,11 @@ class _LiveCaptureScreenState extends State<LiveCaptureScreen> {
                   style: TextStyle(color: _quad == null ? Colors.white : const Color(0xff58f2c7)),
                 ),
               ),
+            if (widget.batch && _taken.isNotEmpty)
+              FilledButton(
+                onPressed: _shooting ? null : () => Navigator.of(context).pop(_taken),
+                child: Text('Xong (${_taken.length})'),
+              ),
             CameraActions(
               busy: _shooting,
               onShoot: controller == null || _shooting || _changingFlash || _error != null ? null : _shoot,
@@ -218,6 +246,7 @@ class _LiveCaptureScreenState extends State<LiveCaptureScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

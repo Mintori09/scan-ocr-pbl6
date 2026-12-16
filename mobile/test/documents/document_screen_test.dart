@@ -26,7 +26,7 @@ void main() {
     ));
     expect(find.text('Trang 1'), findsOneWidget);
     expect(find.text('Trang 3'), findsOneWidget);
-    expect(find.text('Xử lý 3 trang'), findsOneWidget);
+    expect(find.text('Tiếp tục (3 trang)'), findsOneWidget);
   });
 
   testWidgets('dragging a page changes the order that is returned', (tester) async {
@@ -45,7 +45,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.drag(find.byKey(const Key('drag-0')), const Offset(0, 220));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Xử lý 3 trang'));
+    await tester.tap(find.text('Tiếp tục (3 trang)'));
     await tester.pumpAndSettle();
     expect(names(out), ['b', 'c', 'a']);
   });
@@ -66,8 +66,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Xóa trang 1'));
     await tester.pumpAndSettle();
-    expect(find.text('Xử lý 1 trang'), findsOneWidget);
-    await tester.tap(find.text('Xử lý 1 trang'));
+    expect(find.text('Tiếp tục (1 trang)'), findsOneWidget);
+    await tester.tap(find.text('Tiếp tục (1 trang)'));
     await tester.pumpAndSettle();
     expect(names(out), ['b']);
   });
@@ -95,12 +95,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Chụp thêm'));
     await tester.pumpAndSettle();
-    expect(find.text('Xử lý 1 trang'), findsOneWidget);
+    expect(find.text('Tiếp tục (1 trang)'), findsOneWidget);
     await tester.tap(find.text('Thêm ảnh'));
     await tester.pumpAndSettle();
     expect(asked, [true, false]);
-    expect(find.text('Xử lý 2 trang'), findsOneWidget);
-    await tester.tap(find.text('Xử lý 2 trang'));
+    expect(find.text('Tiếp tục (2 trang)'), findsOneWidget);
+    await tester.tap(find.text('Tiếp tục (2 trang)'));
     await tester.pumpAndSettle();
     expect(names(out), ['a', 'new2']);
   });
@@ -116,8 +116,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Xóa trang 1'));
     await tester.pumpAndSettle();
-    expect(find.text('Xử lý 0 trang'), findsOneWidget);
-    expect(button(tester, 'Xử lý 0 trang').onPressed, isNull);
+    expect(find.text('Tiếp tục (0 trang)'), findsOneWidget);
+    expect(button(tester, 'Tiếp tục (0 trang)').onPressed, isNull);
   });
 
   for (final width in [320.0, 360.0]) {
@@ -133,8 +133,30 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      expect(find.text('Xử lý 40 trang'), findsOneWidget);
+      expect(find.text('Tiếp tục (40 trang)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('a page can be taken again or have its corners changed in place', (tester) async {
+    List<PageImage>? sent;
+    await tester.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (context) => TextButton(
+                onPressed: () async => sent = await Navigator.of(context).push<List<PageImage>>(MaterialPageRoute(
+                    builder: (_) => DocumentScreen(
+                        pages: [page('a'), page('b')],
+                        addPage: (_) async => page('retaken'),
+                        editPage: (old) async => page('${old.name}-edited')))),
+                child: const Text('open')))));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Chụp lại trang 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Trang 2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tiếp tục (2 trang)'));
+    await tester.pumpAndSettle();
+    expect(names(sent), ['retaken', 'b-edited']);
+  });
 }

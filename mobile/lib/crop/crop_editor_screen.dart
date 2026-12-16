@@ -19,10 +19,14 @@ class CropEditorScreen extends StatefulWidget {
     super.key,
     required this.draft,
     required this.name,
+    this.initial,
     this.rectifier = rectifyInBackground,
   });
   final CaptureDraft draft;
   final String name;
+
+  /// The page as it was accepted before, when its corners are changed again from the page list.
+  final PageImage? initial;
   final Rectifier rectifier;
 
   @override
@@ -30,63 +34,80 @@ class CropEditorScreen extends StatefulWidget {
 }
 
 class _CropEditorScreenState extends State<CropEditorScreen> {
-  late Outline _outline = Outline.straight(
-    widget.draft.detected ?? Quad.full(widget.draft.width, widget.draft.height),
-  );
-  late bool _editing = widget.draft.detected == null;
-  late Uint8List? _preview = widget.draft.preview;
+  late Outline _outline = _restored() ?? _found();
+  late int _turns = (widget.initial?.rotation ?? 0) ~/ 90;
+  late bool _touched = widget.initial != null; // untouched: the preview made at capture is still right
   bool _busy = false;
-  int _turns = 0;
+
+  Outline _found() =>
+      Outline.straight(widget.draft.detected ?? Quad.full(widget.draft.width, widget.draft.height));
+
+  Outline? _restored() {
+    final corners = widget.initial?.corners;
+    if (corners == null) return null;
+    var outline = Outline.straight(Quad([for (final c in corners) Pt(c[0], c[1])]));
+    final curve = widget.initial!.outline;
+    for (var i = 0; curve != null && i < 4; i++) {
+      final mid = curve[i][curve[i].length ~/ 2];
+      outline = outline.withMid(i, Pt(mid[0], mid[1]));
+    }
+    return outline;
+  }
+
+  void _change(Outline outline) {
+    if (_busy) return;
+    setState(() {
+      _outline = outline;
+      _touched = true;
+    });
+  }
 
   void _reset() => setState(() {
     _turns = 0;
-    _outline = Outline.straight(widget.draft.detected ?? Quad.full(widget.draft.width, widget.draft.height));
-    _preview = widget.draft.preview;
+    _outline = _found();
+    _touched = widget.initial != null;
   });
 
   String? get _error => _outline.validate(widget.draft.width, widget.draft.height);
 
-  Future<void> _applyEdit() async {
-    setState(() => _busy = true);
-    try {
-      final preview = await widget.rectifier(widget.draft.upload, _outline);
-      if (!mounted) return;
-      setState(() {
-        _preview = preview;
-        _editing = false;
-      });
-    } on Exception {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Không thể cắt ảnh. Hãy chỉnh lại viền.')));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _accept() {
+  /// Cuts the preview when the corners changed, then returns the page: there is no second confirmation.
+  Future<void> _done() async {
     final d = widget.draft;
+    var preview = !_touched && d.detected != null ? d.preview : null;
+    if (preview == null) {
+      setState(() => _busy = true);
+      try {
+        preview = await widget.rectifier(d.upload, _outline);
+      } on Exception {
+        if (mounted) {
+          setState(() => _busy = false);
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('Không thể cắt ảnh. Hãy chỉnh lại viền.')));
+        }
+        return;
+      }
+      if (!mounted) return;
+    }
     Navigator.of(context).pop(
       PageImage(
-        d.upload,
+        widget.initial?.bytes ?? d.upload,
         d.mime,
         widget.name,
         rotation: _turns * 90,
         corners: _outline.corners.toJson(),
         outline: _outline.isStraight ? null : _outline.toJson(d.width, d.height),
-        preview: _preview,
+        preview: preview,
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final missing = widget.draft.detected == null;
+    final missing = widget.draft.detected == null && widget.initial == null;
     return Scaffold(
       appBar: AppBar(
-        title: Text(_editing ? 'Chỉnh mép trang' : 'Ảnh đã cắt'),
+        title: const Text('Chỉnh góc'),
         actions: [
           IconButton(
             tooltip: 'Xoay',
@@ -98,7 +119,7 @@ class _CropEditorScreenState extends State<CropEditorScreen> {
       ),
       body: Column(
         children: [
-          if (_editing && missing)
+          if (missing)
             const MaterialBanner(
               content: Text(
                 'Không tìm thấy mép trang. Hãy kéo 4 góc vào đúng mép trang giấy; giấy cong thì kéo điểm giữa cạnh.',
@@ -111,27 +132,17 @@ class _CropEditorScreenState extends State<CropEditorScreen> {
               padding: const EdgeInsets.all(12),
               child: RotatedBox(
                 quarterTurns: _turns,
-                child: _editing
-                    ? CornerEditor(
-                        image: widget.draft.upload,
-                        width: widget.draft.width,
-                        height: widget.draft.height,
-                        outline: _outline,
-                        onChanged: (o) {
-                          if (!_busy) setState(() => _outline = o);
-                        },
-                      )
-                    : Center(
-                        child: Image.memory(
-                          _preview!,
-                          key: const Key('cropped-preview'),
-                          fit: BoxFit.contain,
-                        ),
-                      ),
+                child: CornerEditor(
+                  image: widget.draft.upload,
+                  width: widget.draft.width,
+                  height: widget.draft.height,
+                  outline: _outline,
+                  onChanged: _change,
+                ),
               ),
             ),
           ),
-          if (_editing && _error != null)
+          if (_error != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -141,50 +152,27 @@ class _CropEditorScreenState extends State<CropEditorScreen> {
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(12),
-          child: _editing
-              ? Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _busy
-                            ? null
-                            : () => setState(
-                                () => _outline = Outline.straight(
-                                  Quad.full(widget.draft.width, widget.draft.height),
-                                ),
-                              ),
-                        child: const Text('Cả ảnh'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: _error != null || _busy ? null : _applyEdit,
-                        child: _busy
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Text('Cắt theo viền'),
-                      ),
-                    ),
-                  ],
-                )
-              : Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => setState(() => _editing = true),
-                        icon: const Icon(Icons.crop),
-                        label: const Text('Chỉnh góc'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton(onPressed: _accept, child: const Text('Xử lý')),
-                    ),
-                  ],
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _change(Outline.straight(Quad.full(widget.draft.width, widget.draft.height))),
+                  child: const Text('Cả ảnh'),
                 ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton(
+                  onPressed: _error != null || _busy ? null : _done,
+                  child: _busy
+                      ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Text('Xong'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -38,7 +38,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Quét tài liệu'), findsOneWidget);
-      expect(find.text('Chụp ảnh'), findsOneWidget);
+      expect(find.text('Chụp ảnh đơn'), findsOneWidget);
+      expect(find.text('Chụp hàng loạt'), findsOneWidget);
       expect(find.text('Chọn ảnh'), findsOneWidget);
       expect(find.text('Gần đây'), findsNothing);
       await tester.tap(find.text('Đã lưu'));
@@ -88,7 +89,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Xoay'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Xử lý'));
+    await tester.tap(find.text('Xong'));
     await tester.pumpAndSettle();
     expect(page!.rotation, 90);
     expect(page!.corners, source.detected!.toJson());

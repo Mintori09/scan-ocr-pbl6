@@ -16,6 +16,8 @@ import 'live_capture_screen.dart';
 typedef OpenJob = FutureOr<void> Function(BuildContext context, List<PageImage> pages);
 typedef ResumeJob = FutureOr<void> Function(BuildContext context, PendingJob job);
 
+enum ScanMode { single, batch, gallery }
+
 class CaptureScreen extends StatefulWidget {
   const CaptureScreen({super.key, required this.onSubmit, this.store, this.onOpenSaved, this.pending, this.onResume,
       ImagePicker? picker})
@@ -97,18 +99,48 @@ class _CaptureScreenState extends State<CaptureScreen> {
     return page;
   }
 
-  Future<void> _capture(bool camera) async {
+  Future<PageImage?> _edit(PageImage page) async {
+    final draft = await prepareCapture(page.bytes, page.mime);
+    if (!mounted) return null;
+    return Navigator.of(context).push<PageImage>(
+      MaterialPageRoute(builder: (_) => CropEditorScreen(draft: draft, name: page.name, initial: page)),
+    );
+  }
+
+  Future<List<PageImage>?> _review(List<PageImage> first) {
+    var count = first.length;
+    return Navigator.of(context).push<List<PageImage>>(
+      MaterialPageRoute(
+        builder: (_) => DocumentScreen(pages: first, addPage: (camera) => _pick(camera, ++count), editPage: _edit),
+      ),
+    );
+  }
+
+  /// One photo goes straight on; a batch or gallery pictures are reviewed as a list first.
+  Future<void> _capture(ScanMode mode) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final first = await _pick(camera, 1);
-      if (!mounted || first == null) return;
-      var count = 1;
-      final pages = await Navigator.of(context).push<List<PageImage>>(
-        MaterialPageRoute(
-          builder: (_) => DocumentScreen(pages: [first], addPage: (camera) => _pick(camera, ++count)),
-        ),
-      );
+      List<PageImage>? pages;
+      switch (mode) {
+        case ScanMode.single:
+          var gallery = false;
+          final page = await Navigator.of(context).push<PageImage>(MaterialPageRoute(
+              builder: (_) => LiveCaptureScreen(pageNumber: 1, onGallery: () => gallery = true)));
+          if (mounted && gallery) {
+            final picked = await _gallery();
+            if (mounted && picked != null) pages = await _review([picked]);
+          } else if (page != null) {
+            pages = [page];
+          }
+        case ScanMode.batch:
+          final shots = await Navigator.of(context).push<List<PageImage>>(
+              MaterialPageRoute(builder: (_) => const LiveCaptureScreen(pageNumber: 1, batch: true)));
+          if (mounted && shots != null && shots.isNotEmpty) pages = await _review(List.of(shots));
+        case ScanMode.gallery:
+          final picked = await _gallery();
+          if (mounted && picked != null) pages = await _review([picked]);
+      }
       if (mounted && pages != null && pages.isNotEmpty) await widget.onSubmit(context, pages);
       await _loadPending();
     } on Exception {
@@ -144,7 +176,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
       key: ValueKey((_library, _version)),
       store: widget.store,
       onOpenSaved: widget.onOpenSaved,
-      onScan: () => _capture(true),
+      onScan: () => _capture(ScanMode.single),
       onShowAll: () => setState(() => _library = true),
       homeHeader: _library
           ? null
@@ -208,26 +240,21 @@ class _PendingBanner extends StatelessWidget {
 
 class _ScanHeader extends StatelessWidget {
   const _ScanHeader({required this.capture});
-  final void Function(bool)? capture;
+  final void Function(ScanMode)? capture;
 
   @override
   Widget build(BuildContext context) {
-    final camera = FilledButton.icon(
-      onPressed: capture == null ? null : () => capture!(true),
-      icon: const Icon(Icons.camera_alt_outlined, size: 18),
-      label: const Text('Chụp ảnh'),
-      style: FilledButton.styleFrom(padding: const EdgeInsets.all(10), minimumSize: const Size(0, 48)),
-    );
-    final gallery = OutlinedButton.icon(
-      onPressed: capture == null ? null : () => capture!(false),
-      icon: const Icon(Icons.image_outlined, size: 18),
-      label: const Text('Chọn ảnh'),
-      style: OutlinedButton.styleFrom(
-        backgroundColor: AppTheme.card,
-        padding: const EdgeInsets.all(10),
-        minimumSize: const Size(0, 48),
-      ),
-    );
+    Widget button(ScanMode mode, IconData icon, String label, {bool filled = false}) {
+      final onPressed = capture == null ? null : () => capture!(mode);
+      final shape = (filled ? FilledButton.styleFrom : OutlinedButton.styleFrom)(
+          backgroundColor: filled ? null : AppTheme.card,
+          padding: const EdgeInsets.all(10),
+          minimumSize: const Size(0, 48));
+      return filled
+          ? FilledButton.icon(onPressed: onPressed, icon: Icon(icon, size: 18), label: Text(label), style: shape)
+          : OutlinedButton.icon(onPressed: onPressed, icon: Icon(icon, size: 18), label: Text(label), style: shape);
+    }
+
     return Container(
       margin: const EdgeInsets.all(16),
       padding: const EdgeInsets.all(18),
@@ -247,24 +274,11 @@ class _ScanHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final size = MediaQuery.textScalerOf(context).scale(14);
-              if (constraints.maxWidth < 18 * size + 24) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [camera, const SizedBox(height: 8), gallery],
-                );
-              }
-              return Row(
-                children: [
-                  Expanded(child: camera),
-                  const SizedBox(width: 8),
-                  Expanded(child: gallery),
-                ],
-              );
-            },
-          ),
+          button(ScanMode.single, Icons.camera_alt_outlined, 'Chụp ảnh đơn', filled: true),
+          const SizedBox(height: 8),
+          button(ScanMode.batch, Icons.burst_mode_outlined, 'Chụp hàng loạt', filled: true),
+          const SizedBox(height: 8),
+          button(ScanMode.gallery, Icons.image_outlined, 'Chọn ảnh'),
           if (capture == null) const LinearProgressIndicator(),
         ],
       ),
