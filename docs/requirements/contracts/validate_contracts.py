@@ -216,8 +216,8 @@ def main():
     api = yaml.safe_load((ROOT / "openapi.yaml").read_text(encoding="utf-8"))
     methods = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
     operations = sum(key in methods for item in api["paths"].values() for key in item)
-    _require(operations == 39, "openapi.paths",
-             "expected 39 HTTP operations (38 baseline + F03 POST /auth/device)")
+    _require(operations == 40, "openapi.paths",
+             "expected 40 HTTP operations (38 baseline + F03 POST /auth/device + GET page image)")
     print(f"PASS: IR JSON Schema + semantic fixture; {count} API component examples; "
           f"{operations} operations. SQL/runtime/model tests NOT RUN.")
 

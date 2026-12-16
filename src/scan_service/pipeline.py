@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import logging
 import sys
+import threading
 import time
 
 import numpy as np
@@ -110,6 +111,7 @@ class Processor:
         self.store, self.settings, self.locked = store, settings, dict(locked)
         self.profile, self.profile_sha = profile, profile_sha
         self._recognizer, self._dewarp_model, self._detector, self._structure = None, None, None, None
+        self._scan_views, self._scan_lock = {}, threading.Lock()
 
     # ------------------------------------------------------------------ models
     def lock(self, profile_id) -> dict:
@@ -649,6 +651,21 @@ class Processor:
             self.lock(profile_id)
             return enhance_adapter.enhance(image, mode, self.settings.device, self.locked, tile=tile)[0]
         return run, mode
+
+    def scan_view(self, doc_id, artifact_id) -> dict:
+        """APP-PREP-01: one processed page after the scan enhancement, as the PNG/JPG export renders it.
+        -> artifact row. shortcut: the cache is in memory, so a restart computes the image again."""
+        from .export.image_pdf import page_image
+        with self._scan_lock:                       # M4 on CPU takes tens of seconds: never run it twice at once
+            cached = self.store.get_artifact(self._scan_views.get(artifact_id))
+            if cached is not None:
+                return cached
+            run, _mode = self.scan_enhancer()
+            if run is None:
+                return self.store.get_artifact(artifact_id)
+            art = self._save(doc_id, 'scan_view', run(page_image(self.store.read_artifact(artifact_id))))
+            self._scan_views[artifact_id] = art['id']
+            return art
 
     def second_table_image(self, selected, enhanced, table_image):
         """T097/T098: a function giving the image for a second cell search, so the image is made only when needed.

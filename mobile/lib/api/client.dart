@@ -164,6 +164,20 @@ class QualityInfo {
   bool get ready => status == 'ready';
 }
 
+/// One uploaded page and what preprocessing did to it (null/empty until it has been processed).
+class PageInfo {
+  PageInfo.fromJson(Map<String, dynamic> json)
+      : id = json['id'] as String,
+        cornersSource = (json['processing'] as Map?)?['corners_source'] as String?,
+        dewarp = (json['processing'] as Map?)?['dewarp'] as String?,
+        rotation = (json['processing'] as Map?)?['rotation'] as int? ?? 0,
+        qualityFlags = [...((json['processing'] as Map?)?['quality_flags'] as List? ?? const []).cast<String>()];
+  final String id;
+  final String? cornersSource, dewarp;
+  final int rotation;
+  final List<String> qualityFlags;
+}
+
 class ScanApi {
   ScanApi({required this.baseUrl, required this.client, required this.tokens,
       this.requestTimeout = const Duration(minutes: 2)});
@@ -198,8 +212,8 @@ class ScanApi {
   }
 
   /// Sends with the device token; on 401 the token is dropped and a new one is requested once.
-  Future<http.Response> _send(Future<http.Response> Function(Map<String, String> auth) call) =>
-      _authorized(call).timeout(requestTimeout, onTimeout: () =>
+  Future<http.Response> _send(Future<http.Response> Function(Map<String, String> auth) call, {Duration? timeout}) =>
+      _authorized(call).timeout(timeout ?? requestTimeout, onTimeout: () =>
         throw ApiProblem(408, 'TIMEOUT', 'Máy chủ chưa phản hồi. Hãy thử lại.'));
 
   Future<http.Response> _authorized(Future<http.Response> Function(Map<String, String> auth) call) async {
@@ -281,6 +295,23 @@ class ScanApi {
   Future<JobInfo> createScanPdfExport(String documentId, String revisionId, {required String idempotencyKey,
       bool allowPartial = false}) => createExport(documentId, revisionId, format: 'pdf', mode: 'editable',
       pdfKind: 'image', idempotencyKey: idempotencyKey, allowPartial: allowPartial);
+
+  Future<List<PageInfo>> listPages(String documentId) async {
+    final url = _url('/documents/$documentId/pages').replace(queryParameters: {'limit': '100'});
+    final response = await _send((auth) => client.get(url, headers: auth));
+    final body = _decode(response, 200) as Map<String, dynamic>;
+    return [for (final p in body['items'] as List) PageInfo.fromJson(p as Map<String, dynamic>)];
+  }
+
+  /// [stage] 'processed' (cut, flattened, turned) or 'enhanced' (scan enhancement; the server computes it on the
+  /// first request, which can take minutes on a CPU).
+  Future<Uint8List> pageImage(String documentId, String pageId, String stage) async {
+    final response = await _send(
+        (auth) => client.get(_url('/documents/$documentId/pages/$pageId/images/$stage'), headers: auth),
+        timeout: const Duration(minutes: 10));
+    if (response.statusCode != 200) _decode(response, 200);
+    return response.bodyBytes;
+  }
 
   Future<ExportInfo> getExport(String exportId) async =>
       ExportInfo.fromJson(await _json('GET', '/exports/$exportId', 200));

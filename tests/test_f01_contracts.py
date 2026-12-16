@@ -332,7 +332,7 @@ class EntrypointTests(unittest.TestCase):
     def test_main_validates_all_existing_examples(self):
         with redirect_stdout(io.StringIO()) as output:
             validator.main()
-        self.assertIn("35 API component examples; 39 operations", output.getvalue())
+        self.assertIn("35 API component examples; 40 operations", output.getvalue())
 
 
 if __name__ == "__main__":

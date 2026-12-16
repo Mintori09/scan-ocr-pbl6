@@ -9,6 +9,7 @@ import 'package:docscan/crop/crop_pipeline.dart';
 import 'package:docscan/crop/quad.dart';
 import 'package:docscan/jobs/job_repository.dart';
 import 'package:docscan/jobs/job_screen.dart';
+import 'package:docscan/jobs/processed_view.dart';
 import 'package:docscan/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -147,5 +148,15 @@ void main() {
     });
     await tester.pumpAndSettle();
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/06_corner_editor.png'));
+  });
+  testWidgets('07 processing steps', (tester) async {
+    phone(tester);
+    final api = flow.repo(flow.fakeServer(processStates: flow.doneStates, seen: <String>[])).api;
+    await tester.pumpWidget(frame(ProcessedScreen(api: api, documentId: flow.docId, originals: pages)));
+    await tester.tap(find.text('Cắt và làm phẳng'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => precacheImage(tester.widget<Image>(find.byType(Image)).image, tester.element(find.byType(ProcessedScreen))));
+    await tester.pumpAndSettle();
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/07_processed.png'));
   });
 }

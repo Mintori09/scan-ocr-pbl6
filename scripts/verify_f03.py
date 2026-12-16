@@ -29,7 +29,7 @@ F03_TESTS = ('f03.test_model_lock', 'f03.test_store', 'f03.test_auth', 'f03.test
              'f03.test_pipeline_lines', 'f03.test_tables', 'f03.test_docx_structure', 'f03.test_layout',
              'f03.test_reading_order', 'f03.test_page_detect', 'f03.test_page_outline',
              'f03.test_line_straighten', 'f03.test_structure', 'f03.test_text_fix',
-             'f03.test_scan_pdf', 'f03.test_pdf_writer', 'f03.test_multipage', 'f03.test_user_outline', 'f03.test_paragraph_style', 'f03.test_code_block',
+             'f03.test_scan_pdf', 'f03.test_pdf_writer', 'f03.test_multipage', 'f03.test_page_views', 'f03.test_user_outline', 'f03.test_paragraph_style', 'f03.test_code_block',
              'f03.test_paragraph_spacing', 'f03.test_code_block_o3', 'f03.test_code_block_o4',
              'f03.test_multiformat_export', 'f03.test_source_geometry', 'f03.test_source_polygon_export')
 CORE_MIN_COVERAGE = 80.0

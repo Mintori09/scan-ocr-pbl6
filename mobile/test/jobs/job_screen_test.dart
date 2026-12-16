@@ -45,7 +45,7 @@ Map<String, dynamic> job(String id, String status, {int progress = 0, List<Strin
 const qualityJobId = '00000000-0000-4000-8000-000000000007';
 
 MockClient fakeServer({required List<Map<String, dynamic>> processStates, required List<String> seen,
-    List<String> qualityFlags = const [], int? qualityPostStatus, List<Map<String, dynamic>>? prepareBodies}) {
+    List<String> qualityFlags = const [], int? qualityPostStatus, List<Map<String, dynamic>>? prepareBodies, bool imageError = false}) {
   var poll = 0;
   return MockClient((request) async {
     final path = request.url.path.replaceFirst('/api/v1', '');
@@ -105,6 +105,17 @@ MockClient fakeServer({required List<Map<String, dynamic>> processStates, requir
             ],
             'low_confidence_lines': [
             {'page_index': 0, 'line_id': 'p0-e1-l2', 'text': 'Độc lập - Tự do', 'confidence': 0.42}]}}, 200);
+      case 'GET /documents/$docId/pages':
+        return json({'items': [{'id': pageId, 'page_index': 0, 'width_px': 960, 'height_px': 1280,
+          'original_artifact_id': 'a', 'prepare': {}, 'processing': {'corners_source': 'auto', 'dewarp': 'uvdoc',
+          'rotation': 180, 'quality_flags': ['blur']}}], 'next_cursor': null}, 200);
+      case 'GET /documents/$docId/pages/$pageId/images/processed':
+      case 'GET /documents/$docId/pages/$pageId/images/enhanced':
+        if (imageError) {
+          return json({'type': 'x', 'title': 'STATE_CONFLICT', 'status': 409, 'code': 'STATE_CONFLICT',
+            'detail': 'Trang chưa được xử lý.', 'request_id': 'r', 'errors': []}, 409);
+        }
+        return http.Response.bytes(pageBytes, 200, headers: {'content-type': 'image/png'});
       case 'GET /exports/$exportId/download':
         return http.Response.bytes([80, 75, 3, 4], 200);
     }
@@ -114,6 +125,7 @@ MockClient fakeServer({required List<Map<String, dynamic>> processStates, requir
 }
 
 final pageBytes = File('test/fixtures/crop/page_dark_desk.png').readAsBytesSync();
+final pageImage = PageImage(pageBytes, 'image/png', 'page.png');
 
 Widget app(JobRepository repository, {List<List<double>>? corners, List<List<List<double>>>? outline}) => MaterialApp(
     home: JobScreen(repository: repository, store: TestPicker(),

@@ -13,6 +13,7 @@ import logging
 import threading
 import time
 import uuid
+from typing import Literal
 
 from fastapi import Body, FastAPI, File, Header, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -100,12 +101,23 @@ def document_out(store: Store, doc: dict) -> dict:
             'updated_at': doc['updated_at']}
 
 
+def processing_out(prep: dict) -> dict:
+    """What preprocessing did to a processed page (APP-PREP-01)."""
+    geometry = prep.get('geometry') or {}
+    turn = (prep.get('orientation') or {}).get('rotation') or prep.get('rotation') or 0
+    return {'corners_source': geometry.get('corners_source'), 'dewarp': geometry.get('dewarp'), 'rotation': turn,
+            'quality_flags': list((prep.get('quality') or {}).get('flags', []))}
+
+
 def page_out(store: Store, page: dict) -> dict:
     art = store.get_artifact(page['original_artifact_id'])
     prep = page['prepare_json'] or {}
-    return {'id': page['id'], 'page_index': page['page_index'], 'width_px': art['width_px'], 'height_px': art['height_px'],
-            'original_artifact_id': art['id'],
-            'prepare': {k: prep[k] for k in ('rotation', 'corners', 'outline') if k in prep}}
+    out = {'id': page['id'], 'page_index': page['page_index'], 'width_px': art['width_px'], 'height_px': art['height_px'],
+           'original_artifact_id': art['id'],
+           'prepare': {k: prep[k] for k in ('rotation', 'corners', 'outline') if k in prep}}
+    if prep.get('geometry'):
+        out['processing'] = processing_out(prep)
+    return out
 
 
 def job_out(job: dict) -> dict:
@@ -387,6 +399,23 @@ def create_app(settings: Settings | None = None, start_worker: bool = True, proc
         jobs.submit(job['id'])
         store.touch_document(document_id)
         return job_out(job)
+
+    @app.get(prefix + '/documents/{document_id}/pages/{page_id}/images/{stage}')
+    def get_page_image(document_id: str, page_id: str, stage: Literal['processed', 'enhanced'],
+                       authorization: str | None = Header(default=None)):
+        user = user_of(authorization)
+        owned_page(document_id, page_id, user)
+        revision_id = store.get_document(document_id)['current_revision_id']
+        ir = store.get_revision(revision_id)['ir'] if revision_id else {}
+        page = next((p for p in ir.get('pages', []) if p.get('page_id') == page_id), None)
+        if page is None:
+            raise ApiProblem(409, 'STATE_CONFLICT', 'Trang chưa được xử lý.')
+        if page.get('status') == 'failed':
+            raise ApiProblem(409, 'STATE_CONFLICT', 'Trang này xử lý lỗi nên không có ảnh đã xử lý.')
+        artifact_id = page['selected']['artifact_id']
+        art = (processor.scan_view(document_id, artifact_id) if stage == 'enhanced'
+               else store.get_artifact(artifact_id))
+        return Response(store.read_artifact(art['id']), media_type=art['mime'])
 
     @app.post(prefix + '/documents/{document_id}/jobs', status_code=202)
     def post_jobs(document_id: str, body: JobCreate, authorization: str | None = Header(default=None),

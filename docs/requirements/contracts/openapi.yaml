@@ -1536,6 +1536,72 @@ paths:
             example:
               rotation: 0
               corners: null
+  /documents/{document_id}/pages/{page_id}/images/{stage}:
+    get:
+      operationId: getdocuments_document_id_pages_page_id_images_stage
+      summary: Ảnh trang sau một bước xử lý
+      description: 'APP-PREP-01. processed = page cut, flattened and turned, as read by OCR; enhanced = the same page after the scan enhancement, as in the PNG/JPG export (computed on first request, can take tens of seconds on CPU). Owner only; scopes: U'
+      security:
+      - sessionCookie: []
+      - deviceBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema: &id100
+          type: string
+          minLength: 1
+        example: 00000000-0000-4000-8000-000000000001
+      - name: page_id
+        in: path
+        required: true
+        schema: *id100
+        example: 00000000-0000-4000-8000-000000000002
+      - name: stage
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - processed
+          - enhanced
+        example: processed
+      responses:
+        '200':
+          description: PNG hoặc JPEG của trang
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: AUTH_REQUIRED
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: STATE_CONFLICT
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: INVALID_INPUT
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /documents/{document_id}/pages/{page_id}/quality:
     get:
       operationId: getdocuments_document_id_pages_page_id_quality
@@ -5045,6 +5111,30 @@ components:
     Page:
       type: object
       properties:
+        processing:
+          description: 'APP-PREP-01: present once the page has been processed'
+          type: object
+          properties:
+            corners_source:
+              type:
+              - string
+              - 'null'
+            dewarp:
+              type:
+              - string
+              - 'null'
+            rotation:
+              type: integer
+            quality_flags:
+              type: array
+              items:
+                type: string
+          required:
+          - corners_source
+          - dewarp
+          - rotation
+          - quality_flags
+          additionalProperties: false
         id: *id003
         page_index: &id022
           type: integer

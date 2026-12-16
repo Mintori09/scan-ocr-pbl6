@@ -9,6 +9,7 @@ import '../theme/app_theme.dart';
 import 'file_actions.dart';
 import 'job_repository.dart';
 import 'low_confidence_view.dart';
+import 'processed_view.dart';
 import 'processing_view.dart';
 import 'recognized_details_view.dart';
 
@@ -286,6 +287,15 @@ class _JobScreenState extends State<JobScreen> {
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text('Thời gian xử lý: ${_state.elapsedSeconds!.toStringAsFixed(2)} giây'),
               ),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) =>
+                    ProcessedScreen(api: _repo.api, documentId: _repo.documentId!, originals: widget.pages),
+              )),
+              icon: const Icon(Icons.auto_fix_high),
+              label: const Text('Xem ảnh đã xử lý'),
+            ),
+            const SizedBox(height: 8),
             RecognizedDetailsView(pages: widget.pages, lines: _state.recognizedLines),
             const SizedBox(height: 12),
             for (final warning in _state.warnings)
