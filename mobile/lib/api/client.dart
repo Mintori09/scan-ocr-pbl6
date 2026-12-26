@@ -242,14 +242,23 @@ class PageInfo {
 }
 
 class ScanApi {
-  ScanApi({required this.baseUrl, required this.client, required this.tokens,
-      this.requestTimeout = const Duration(minutes: 2)});
+  ScanApi({required Uri baseUrl, required this.client, required this.tokens,
+      this.requestTimeout = const Duration(minutes: 2)})
+      : _baseUrl = baseUrl;
   final Duration requestTimeout;
-  final Uri baseUrl;
+  Uri _baseUrl;
+  Uri get baseUrl => _baseUrl;
   final http.Client client;
   final TokenStore tokens;
 
-  Uri _url(String path) => baseUrl.replace(path: '${baseUrl.path}$path');
+  /// Updates the server base URL and clears any cached device token if the server changed.
+  Future<void> setBaseUrl(Uri url) async {
+    if (_baseUrl == url) return;
+    _baseUrl = url;
+    await tokens.write(null);
+  }
+
+  Uri _url(String path) => _baseUrl.replace(path: '${_baseUrl.path}$path');
 
   Future<String> _token() async {
     final existing = await tokens.read();

@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import 'api/client.dart';
+import 'api/server_config.dart';
 import 'capture/capture_screen.dart';
 import 'jobs/job_repository.dart';
 import 'jobs/job_screen.dart';
@@ -15,17 +16,26 @@ import 'theme/app_theme.dart';
 
 const apiBase = String.fromEnvironment('SCAN_API_BASE', defaultValue: 'http://10.0.2.2:8000/api/v1');
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final defaultUrl = Uri.parse(apiBase);
+  final serverStore = SecureServerUrlStore();
+  final saved = await serverStore.read();
+  final initialUrl = (saved == null ? null : normalizeServerBaseUrl(saved)) ?? defaultUrl;
   runApp(
     DocScanApp(
-      api: ScanApi(baseUrl: Uri.parse(apiBase), client: http.Client(), tokens: SecureTokenStore()),
+      api: ScanApi(baseUrl: initialUrl, client: http.Client(), tokens: SecureTokenStore()),
+      serverStore: serverStore,
+      defaultUrl: defaultUrl,
     ),
   );
 }
 
 class DocScanApp extends StatelessWidget {
-  const DocScanApp({super.key, required this.api});
+  const DocScanApp({super.key, required this.api, this.serverStore, this.defaultUrl});
   final ScanApi api;
+  final ServerUrlStore? serverStore;
+  final Uri? defaultUrl;
 
   Future<void> _open(
     BuildContext context,
@@ -93,13 +103,28 @@ class DocScanApp extends StatelessWidget {
       title: 'DocScan',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
-      home: CaptureScreen(
-        store: store,
-        onSubmit: (context, pages) => _open(context, store, pages),
-        onOpenSaved: (context, scan, export) =>
-            _open(context, store, scan.pages, saved: scan, export: export),
-        pending: PendingStore(),
-        onResume: (context, job) => _open(context, store, job.pages, resume: job),
+      home: Builder(
+        builder: (homeContext) => CaptureScreen(
+          store: store,
+          onSubmit: (context, pages) => _open(context, store, pages),
+          onOpenSaved: (context, scan, export) =>
+              _open(context, store, scan.pages, saved: scan, export: export),
+          pending: PendingStore(),
+          onResume: (context, job) => _open(context, store, job.pages, resume: job),
+          onConfigureServer: () => showServerUrlDialog(
+            homeContext,
+            currentUrl: api.baseUrl,
+            defaultUrl: defaultUrl ?? Uri.parse(apiBase),
+            onSave: (url) async {
+              await api.setBaseUrl(url);
+              await serverStore?.write(url.toString());
+              if (!homeContext.mounted) return;
+              ScaffoldMessenger.of(homeContext).showSnackBar(
+                SnackBar(content: Text('Đã lưu máy chủ: $url')),
+              );
+            },
+          ),
+        ),
       ),
     );
   }

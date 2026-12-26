@@ -20,7 +20,7 @@ enum ScanMode { single, batch, gallery }
 
 class CaptureScreen extends StatefulWidget {
   const CaptureScreen({super.key, required this.onSubmit, this.store, this.onOpenSaved, this.pending, this.onResume,
-      ImagePicker? picker})
+      this.onConfigureServer, ImagePicker? picker})
     : _picker = picker;
   final OpenJob onSubmit;
   final ScanStore? store;
@@ -29,6 +29,7 @@ class CaptureScreen extends StatefulWidget {
   /// The document left in processing when the app stopped (T068); offered on the home screen.
   final PendingStore? pending;
   final ResumeJob? onResume;
+  final VoidCallback? onConfigureServer;
   final ImagePicker? _picker;
 
   @override
@@ -171,6 +172,14 @@ class _CaptureScreenState extends State<CaptureScreen> {
                 Text('DocScan'),
               ],
             ),
+      actions: [
+        if (widget.onConfigureServer != null)
+          IconButton(
+            icon: const Icon(Icons.dns_outlined),
+            tooltip: 'Cấu hình máy chủ',
+            onPressed: widget.onConfigureServer,
+          ),
+      ],
     ),
     body: LibraryScreen(
       key: ValueKey((_library, _version)),
